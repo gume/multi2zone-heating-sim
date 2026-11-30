@@ -1,0 +1,255 @@
+schema_version: 1
+id: basic-template
+name: Basic two-circuit demo
+description: >
+  One boiler, two circuits, five rooms, radiators and two heating-only ACs.
+  The scenario contains plant devices only; room demand comes from Home
+  Assistant and HeatpumpsN.
+
+time:
+  start: "2026-11-30T06:00:00+01:00"
+  scale: 60
+  paused: false
+  step_s: 1
+
+outdoor:
+  mode: profile
+  temperature: 4.0
+  profile:
+    mean: 4.0
+    amplitude: 4.0
+    peak_hour: 15.0
+  override: null
+
+levels:
+  - id: level.ground
+    name: Ground floor
+    rooms: [room.living, room.kitchen, room.hall]
+  - id: level.upstairs
+    name: Upstairs
+    rooms: [room.bedroom, room.office]
+
+boilers:
+  - id: boiler.main
+    name: Main boiler
+    power_kw: 24
+    setpoint: 65
+    thermal_capacity_kj_per_k: 140
+    initial_flow_temperature: 55
+    initial_return_temperature: 45
+    initial_enabled: true
+    min_on_s: 0
+    min_off_s: 0
+    standby_loss_w_per_k: 8
+    efficiency: 0.92
+
+circuits:
+  - id: circuit.ground
+    name: Ground floor circuit
+    boiler: boiler.main
+    pump: pump.ground
+    mixer: mixer.ground
+    supply_setpoint: 45
+    pipe_thermal_capacity_kj_per_k: 30
+    initial_flow_temperature: 45
+    initial_return_temperature: 35
+  - id: circuit.upstairs
+    name: Upstairs circuit
+    boiler: boiler.main
+    pump: pump.upstairs
+    mixer: null
+    supply_setpoint: 45
+    pipe_thermal_capacity_kj_per_k: 25
+    initial_flow_temperature: 45
+    initial_return_temperature: 35
+
+pumps:
+  - id: pump.ground
+    name: Ground pump
+    circuit: circuit.ground
+    power_w: 45
+    initial_on: true
+    overrun_s: 0
+  - id: pump.upstairs
+    name: Upstairs pump
+    circuit: circuit.upstairs
+    power_w: 35
+    initial_on: true
+    overrun_s: 0
+
+mixers:
+  - id: mixer.ground
+    name: Ground mixer
+    circuit: circuit.ground
+    travel_s: 60
+    initial_position: 100
+    min_position: 0
+    max_position: 100
+
+radiator_valves:
+  - id: valve.living
+    name: Living radiator valve
+    room: room.living
+    initial_on: true
+  - id: valve.kitchen
+    name: Kitchen radiator valve
+    room: room.kitchen
+    initial_on: true
+  - id: valve.hall
+    name: Hall radiator valve
+    room: room.hall
+    initial_on: true
+  - id: valve.bedroom
+    name: Bedroom radiator valve
+    room: room.bedroom
+    initial_on: true
+  - id: valve.office
+    name: Office radiator valve
+    room: room.office
+    initial_on: true
+
+acs:
+  - id: ac.living
+    name: Living AC
+    room: room.living
+    power_kw: 2.5
+    target: 21.0
+    sensor_offset_c: -1.0
+    hysteresis_c: 0.3
+    initial_on: true
+  - id: ac.office
+    name: Office AC
+    room: room.office
+    power_kw: 1.8
+    target: 21.0
+    sensor_offset_c: 0.5
+    hysteresis_c: 0.3
+    initial_on: false
+
+sensors:
+  - id: sensor.living_temp
+    name: Living temperature
+    room: room.living
+    kind: room
+    offset_c: 0.1
+    noise_c: 0.02
+  - id: sensor.kitchen_temp
+    name: Kitchen temperature
+    room: room.kitchen
+    kind: room
+    offset_c: -0.1
+    noise_c: 0.02
+  - id: sensor.hall_temp
+    name: Hall temperature
+    room: room.hall
+    kind: room
+    offset_c: 0.0
+    noise_c: 0.02
+  - id: sensor.bedroom_temp
+    name: Bedroom temperature
+    room: room.bedroom
+    kind: room
+    offset_c: 0.0
+    noise_c: 0.02
+  - id: sensor.office_temp
+    name: Office temperature
+    room: room.office
+    kind: room
+    offset_c: 0.2
+    noise_c: 0.02
+
+rooms:
+  - id: room.living
+    name: Living room
+    level: level.ground
+    circuit: circuit.ground
+    volume_m3: 55
+    ua_w_per_k: 100
+    thermal_capacity_kj_per_k: 9000
+    initial_temperature: 20.0
+    internal_gain_kw: 0.1
+    radiators:
+      - id: radiator.living
+        valve: valve.living
+        power_kw_at_dt50: 1.6
+    acs: [ac.living]
+    sensors: [sensor.living_temp]
+    couplings:
+      - room: room.hall
+        ua_w_per_k: 15
+  - id: room.kitchen
+    name: Kitchen
+    level: level.ground
+    circuit: circuit.ground
+    volume_m3: 35
+    ua_w_per_k: 80
+    thermal_capacity_kj_per_k: 6000
+    initial_temperature: 20.5
+    internal_gain_kw: 0.2
+    radiators:
+      - id: radiator.kitchen
+        valve: valve.kitchen
+        power_kw_at_dt50: 1.0
+    acs: []
+    sensors: [sensor.kitchen_temp]
+    couplings:
+      - room: room.hall
+        ua_w_per_k: 10
+  - id: room.hall
+    name: Hall
+    level: level.ground
+    circuit: circuit.ground
+    volume_m3: 25
+    ua_w_per_k: 70
+    thermal_capacity_kj_per_k: 4000
+    initial_temperature: 19.5
+    internal_gain_kw: 0.0
+    radiators:
+      - id: radiator.hall
+        valve: valve.hall
+        power_kw_at_dt50: 0.7
+    acs: []
+    sensors: [sensor.hall_temp]
+    couplings: []
+  - id: room.bedroom
+    name: Bedroom
+    level: level.upstairs
+    circuit: circuit.upstairs
+    volume_m3: 40
+    ua_w_per_k: 70
+    thermal_capacity_kj_per_k: 7000
+    initial_temperature: 19.0
+    internal_gain_kw: 0.0
+    radiators:
+      - id: radiator.bedroom
+        valve: valve.bedroom
+        power_kw_at_dt50: 1.1
+    acs: []
+    sensors: [sensor.bedroom_temp]
+    couplings: []
+  - id: room.office
+    name: Office
+    level: level.upstairs
+    circuit: circuit.upstairs
+    volume_m3: 30
+    ua_w_per_k: 60
+    thermal_capacity_kj_per_k: 5000
+    initial_temperature: 19.5
+    internal_gain_kw: 0.15
+    radiators:
+      - id: radiator.office
+        valve: valve.office
+        power_kw_at_dt50: 0.9
+    acs: [ac.office]
+    sensors: [sensor.office_temp]
+    couplings:
+      - room: room.bedroom
+        ua_w_per_k: 8
+
+faults: []
+
+ha:
+  thermostats: optional_vtherm
+  demand_layer: multizone_heating
+  controller: heatpumpsn_sil
+  entity_prefix: hsim

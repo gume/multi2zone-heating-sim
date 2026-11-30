@@ -1,0 +1,28 @@
+default_config:
+
+homeassistant:
+  name: Heating Simulator Lab
+  time_zone: Europe/Budapest
+  unit_system: metric
+  country: HU
+  currency: HUF
+  language: en
+
+lovelace:
+  mode: storage
+  dashboards:
+    heating-sim:
+      mode: yaml
+      filename: dashboards/heating-sim.yaml
+      title: Heating simulator
+      icon: mdi:radiator
+      show_in_sidebar: true
+
+automation: !include automations.yaml
+script: !include scripts.yaml
+scene: !include scenes.yaml
+
+logger:
+  default: info
+  logs:
+    custom_components.heating_sim_bridge: debug

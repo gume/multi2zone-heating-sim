@@ -1,0 +1,478 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Multi2Zone Heating Simulator</title>
+<style>
+  :root {
+    --bg: #0f1419;
+    --panel: #171e26;
+    --panel2: #1e2731;
+    --line: #2b3744;
+    --text: #dbe6f0;
+    --muted: #8fa3b8;
+    --accent: #4ea1ff;
+    --warm: #ff9d4e;
+    --ok: #4ade80;
+    --bad: #f87171;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font: 14px/1.45 system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+  }
+  header {
+    display: flex; align-items: center; gap: 16px; flex-wrap: wrap;
+    padding: 12px 20px; border-bottom: 1px solid var(--line);
+    background: var(--panel); position: sticky; top: 0; z-index: 5;
+  }
+  header h1 { font-size: 16px; margin: 0; font-weight: 600; }
+  header .spacer { flex: 1; }
+  .badge { padding: 2px 8px; border-radius: 999px; background: var(--panel2); color: var(--muted); font-size: 12px; }
+  .badge.ok { color: var(--ok); }
+  .badge.bad { color: var(--bad); }
+  main { display: grid; grid-template-columns: 300px 1fr; gap: 16px; padding: 16px; align-items: start; }
+  @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px; }
+  .panel h2 { margin: 0 0 10px; font-size: 13px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); }
+  .stack { display: grid; gap: 10px; }
+  label { display: grid; gap: 4px; font-size: 12px; color: var(--muted); }
+  input, select, button {
+    font: inherit; color: var(--text); background: var(--panel2);
+    border: 1px solid var(--line); border-radius: 7px; padding: 7px 9px;
+  }
+  button { cursor: pointer; }
+  button:hover { border-color: var(--accent); }
+  button.primary { background: var(--accent); color: #04101f; border-color: var(--accent); font-weight: 600; }
+  button.warm { background: var(--warm); color: #1a0d00; border-color: var(--warm); font-weight: 600; }
+  button.small { padding: 3px 7px; font-size: 12px; }
+  .row { display: flex; gap: 8px; align-items: end; }
+  .row > * { flex: 1; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 12px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px; }
+  .card h3 { margin: 0 0 8px; font-size: 14px; display: flex; justify-content: space-between; gap: 8px; }
+  .card .sub { color: var(--muted); font-size: 12px; margin-bottom: 8px; }
+  .kv { display: grid; grid-template-columns: 1fr auto; gap: 4px 10px; font-size: 13px; }
+  .kv .k { color: var(--muted); }
+  .kv .v { text-align: right; font-variant-numeric: tabular-nums; }
+  .actions { display: flex; gap: 6px; margin-top: 10px; flex-wrap: wrap; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; margin-right: 6px; background: var(--muted); }
+  .dot.on { background: var(--ok); }
+  .dot.heat { background: var(--warm); }
+  .dot.fault { background: var(--bad); }
+  .section-title { display: flex; align-items: baseline; gap: 10px; margin: 4px 0 10px; }
+  .section-title h2 { margin: 0; font-size: 14px; }
+  .section-title span { color: var(--muted); font-size: 12px; }
+  #toast {
+    position: fixed; right: 18px; bottom: 18px; max-width: 420px;
+    background: var(--panel2); border: 1px solid var(--line); border-left: 4px solid var(--accent);
+    padding: 10px 14px; border-radius: 8px; display: none; white-space: pre-wrap;
+  }
+  #toast.bad { border-left-color: var(--bad); }
+  .muted { color: var(--muted); }
+  .tiny { font-size: 11px; }
+  .fault-list { display: grid; gap: 6px; margin-top: 8px; }
+  .fault { display: flex; justify-content: space-between; gap: 8px; background: var(--panel2); padding: 6px 8px; border-radius: 6px; font-size: 12px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Multi2Zone Heating Simulator</h1>
+  <span id="status" class="badge">connecting…</span>
+  <span id="simtime" class="badge">--</span>
+  <span id="scenarioBadge" class="badge">--</span>
+  <div class="spacer"></div>
+  <span id="mqttBadge" class="badge">mqtt --</span>
+</header>
+
+<main>
+  <div class="stack">
+    <section class="panel">
+      <h2>Connection</h2>
+      <div class="stack">
+        <label>API token
+          <input id="token" type="password" placeholder="SIM_API_TOKEN">
+        </label>
+        <button id="saveToken">Save token</button>
+      </div>
+    </section>
+
+    <section class="panel">
+      <h2>Time</h2>
+      <div class="stack">
+        <label>Scale
+          <input id="scale" type="number" min="1" max="300" step="1" value="60">
+        </label>
+        <div class="row">
+          <button id="applyScale">Apply</button>
+          <button id="togglePause">Pause</button>
+        </div>
+        <div class="row">
+          <label>Step (s) <input id="stepSeconds" type="number" value="600" min="1"></label>
+          <button id="stepBtn">Step</button>
+        </div>
+        <div class="row">
+          <label>Advance (s) <input id="advanceSeconds" type="number" value="3600" min="1"></label>
+          <button id="advanceBtn">Advance</button>
+        </div>
+        <label>Outdoor override (°C, empty = profile)
+          <input id="outdoor" type="number" step="0.5" placeholder="profile">
+        </label>
+        <button id="applyOutdoor">Apply outdoor</button>
+      </div>
+    </section>
+
+    <section class="panel">
+      <h2>Scenario</h2>
+      <div class="stack">
+        <label>Stored scenario
+          <select id="scenarioSelect"></select>
+        </label>
+        <div class="row">
+          <button id="loadScenario" class="primary">Load</button>
+          <button id="refreshScenarios">Refresh</button>
+        </div>
+        <div class="row">
+          <label>Save as <input id="saveId" placeholder="my-scenario"></label>
+          <button id="saveScenario">Save</button>
+        </div>
+      </div>
+    </section>
+
+    <section class="panel">
+      <h2>Faults</h2>
+      <div class="stack">
+        <label>Target
+          <select id="faultTarget"></select>
+        </label>
+        <label>Type
+          <select id="faultType">
+            <option>boiler_off</option>
+            <option>boiler_fault</option>
+            <option>pump_fault</option>
+            <option>mixer_stuck</option>
+            <option>radiator_valve_stuck_closed</option>
+            <option>radiator_valve_stuck_open</option>
+            <option>ac_fault</option>
+            <option>sensor_unavailable</option>
+            <option>sensor_frozen</option>
+          </select>
+        </label>
+        <div class="row">
+          <button id="addFault" class="warm">Inject</button>
+          <button id="clearFaults">Clear all</button>
+        </div>
+        <div id="faultList" class="fault-list"></div>
+      </div>
+    </section>
+
+    <section class="panel">
+      <h2>HA bridge</h2>
+      <div class="stack">
+        <div id="haInfo" class="muted tiny">No token configured.</div>
+        <button id="haTokenBtn">Store HA token…</button>
+      </div>
+    </section>
+  </div>
+
+  <div class="stack" id="content">
+    <div class="panel"><span class="muted">Waiting for the simulator…</span></div>
+  </div>
+</main>
+
+<div id="toast"></div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const state = { token: localStorage.getItem("m2z_token") || "", snapshot: null, scenarios: [] };
+$("token").value = state.token;
+
+function toast(message, bad = false) {
+  const el = $("toast");
+  el.textContent = message;
+  el.className = bad ? "bad" : "";
+  el.style.display = "block";
+  clearTimeout(toast._t);
+  toast._t = setTimeout(() => { el.style.display = "none"; }, 5000);
+}
+
+async function api(path, options = {}) {
+  const headers = Object.assign({}, options.headers || {});
+  if (state.token) headers["Authorization"] = "Bearer " + state.token;
+  if (options.body && typeof options.body !== "string") {
+    headers["Content-Type"] = "application/json";
+    options.body = JSON.stringify(options.body);
+  }
+  const res = await fetch(path, Object.assign({}, options, { headers }));
+  const text = await res.text();
+  let data = null;
+  try { data = text ? JSON.parse(text) : null; } catch { data = text; }
+  if (!res.ok) throw new Error((data && data.detail) || res.status + " " + res.statusText);
+  return data;
+}
+
+function fmt(value, digits = 1) {
+  if (value === null || value === undefined) return "—";
+  if (typeof value === "boolean") return value ? "on" : "off";
+  if (typeof value === "number") return Number.isInteger(value) ? value : value.toFixed(digits);
+  return String(value);
+}
+
+function dot(on, fault) {
+  if (fault) return '<span class="dot fault"></span>';
+  return '<span class="dot ' + (on ? "on" : "") + '"></span>';
+}
+
+function card(title, subtitle, body, actions = "") {
+  return `<article class="card"><h3>${title}</h3><div class="sub">${subtitle || ""}</div>
+    <div class="kv">${body}</div>${actions ? `<div class="actions">${actions}</div>` : ""}</article>`;
+}
+
+function kv(k, v) { return `<span class="k">${k}</span><span class="v">${v}</span>`; }
+
+async function refresh() {
+  try {
+    const s = await api("/api/v1/state");
+    state.snapshot = s;
+    $("status").textContent = "online";
+    $("status").className = "badge ok";
+    $("simtime").textContent = (s.time.sim_time || "").replace("T", " ").slice(0, 19);
+    $("scenarioBadge").textContent = s.scenario.id;
+    $("scale").value = s.time.scale;
+    $("togglePause").textContent = s.time.paused ? "Resume" : "Pause";
+    $("mqttBadge").textContent = "mqtt " + (s.time.mode || "?");
+    render(s);
+  } catch (err) {
+    $("status").textContent = "offline";
+    $("status").className = "badge bad";
+    $("content").innerHTML = `<div class="panel"><b>Cannot read simulator.</b><div class="muted">${err.message}</div>
+      <div class="tiny muted" style="margin-top:8px">Set the API token if the simulator requires one.</div></div>`;
+  }
+}
+
+function render(s) {
+  const parts = [];
+  const outdoor = s.outdoor || {};
+
+  parts.push(`<div class="section-title"><h2>Plant</h2><span>outdoor ${fmt(outdoor.temperature)} °C · ${outdoor.mode}</span></div>`);
+  let cards = "";
+  for (const [id, b] of Object.entries(s.boilers || {})) {
+    cards += card(
+      `${dot(b.firing, b.fault)}${id}`,
+      `boiler · setpoint ${fmt(b.setpoint)} °C`,
+      kv("flow", fmt(b.flow_temperature) + " °C") + kv("return", fmt(b.return_temperature) + " °C") +
+      kv("firing", fmt(b.firing)) + kv("enabled", fmt(b.enabled)),
+      `<button class="small" onclick="toggleBoiler('${id}', ${!b.enabled})">${b.enabled ? "Disable" : "Enable"}</button>
+       <button class="small" onclick="setSetpoint('${id}', ${b.setpoint})">Setpoint</button>`
+    );
+  }
+  for (const [id, c] of Object.entries(s.circuits || {})) {
+    cards += card(
+      `${dot(c.pump_on, false)}${id}`,
+      `circuit · mixer ${c.mixer_position === null ? "—" : fmt(c.mixer_position) + " %"}`,
+      kv("flow", fmt(c.flow_temperature) + " °C") + kv("return", fmt(c.return_temperature) + " °C") +
+      kv("pump", fmt(c.pump_on)),
+      `<button class="small" onclick="toggleCircuitPump('${id}', ${!c.pump_on})">${c.pump_on ? "Pump off" : "Pump on"}</button>
+       <button class="small" onclick="moveMixer('${id}', 0)">Mixer 0%</button>
+       <button class="small" onclick="moveMixer('${id}', 100)">Mixer 100%</button>`
+    );
+  }
+  for (const [id, p] of Object.entries(s.pumps || {})) {
+    cards += card(`${dot(p.on, p.fault)}${id}`, "pump",
+      kv("on", fmt(p.on)) + kv("feedback", fmt(p.feedback)) + kv("fault", fmt(p.fault)),
+      `<button class="small" onclick="togglePump('${id}', ${!p.on})">${p.on ? "Off" : "On"}</button>`);
+  }
+  for (const [id, m] of Object.entries(s.mixers || {})) {
+    cards += card(`${dot(m.moving, m.fault)}${id}`, "mixer",
+      kv("position", fmt(m.position) + " %") + kv("target", fmt(m.target_position) + " %") + kv("moving", fmt(m.moving)),
+      `<button class="small" onclick="moveMixerId('${id}', 0)">0%</button>
+       <button class="small" onclick="moveMixerId('${id}', 50)">50%</button>
+       <button class="small" onclick="moveMixerId('${id}', 100)">100%</button>`);
+  }
+  parts.push(`<div class="grid">${cards}</div>`);
+
+  parts.push(`<div class="section-title"><h2>Rooms</h2><span>${Object.keys(s.rooms || {}).length} rooms</span></div>`);
+  cards = "";
+  for (const [id, r] of Object.entries(s.rooms || {})) {
+    cards += card(id, `${r.level} · ${r.circuit}`,
+      kv("temperature", fmt(r.temperature, 2) + " °C") + kv("heat input", fmt(r.heat_input_kw, 2) + " kW"));
+  }
+  parts.push(`<div class="grid">${cards}</div>`);
+
+  parts.push(`<div class="section-title"><h2>Radiator valves</h2></div>`);
+  cards = "";
+  for (const [id, v] of Object.entries(s.radiator_valves || {})) {
+    cards += card(`${dot(v.on, v.fault)}${id}`, "radiator valve",
+      kv("open", fmt(v.on)) + kv("feedback", fmt(v.feedback)) + kv("fault", fmt(v.fault)),
+      `<button class="small" onclick="toggleValve('${id}', ${!v.on})">${v.on ? "Close" : "Open"}</button>`);
+  }
+  parts.push(`<div class="grid">${cards}</div>`);
+
+  parts.push(`<div class="section-title"><h2>ACs and sensors</h2></div>`);
+  cards = "";
+  for (const [id, a] of Object.entries(s.acs || {})) {
+    cards += card(`${dot(a.heating, a.fault)}${id}`, "AC · " + a.mode,
+      kv("target", fmt(a.target) + " °C") + kv("measured", fmt(a.current_temperature) + " °C") + kv("heating", fmt(a.heating)),
+      `<button class="small" onclick="setACTarget('${id}', ${a.target})">Target</button>
+       <button class="small" onclick="setACMode('${id}', '${a.mode === "off" ? "heat" : "off"}')">${a.mode === "off" ? "Heat" : "Off"}</button>`);
+  }
+  for (const [id, sensor] of Object.entries(s.sensors || {})) {
+    cards += card(`${dot(sensor.available, sensor.fault)}${id}`, "temperature sensor",
+      kv("value", sensor.value === null ? "—" : fmt(sensor.value, 2) + " °C") +
+      kv("available", fmt(sensor.available)) + kv("offset", fmt(sensor.offset, 2)));
+  }
+  parts.push(`<div class="grid">${cards}</div>`);
+
+  const faults = s.faults || [];
+  $("faultList").innerHTML = faults.length
+    ? faults.map(f => `<div class="fault"><span>${f.type}<br><span class="muted tiny">${f.target}</span></span>
+        <button class="small" onclick="removeFault('${f.id}')">clear</button></div>`).join("")
+    : '<span class="muted tiny">No active faults.</span>';
+
+  $("content").innerHTML = parts.join("");
+  updateFaultTargets(s);
+}
+
+function updateFaultTargets(s) {
+  const select = $("faultTarget");
+  const current = select.value;
+  const targets = [];
+  for (const key of ["boilers", "pumps", "mixers", "radiator_valves", "acs", "sensors"]) {
+    for (const id of Object.keys(s[key] || {})) targets.push(id);
+  }
+  select.innerHTML = targets.map(t => `<option>${t}</option>`).join("");
+  if (targets.includes(current)) select.value = current;
+}
+
+async function refreshScenarios() {
+  try {
+    const data = await api("/api/v1/scenarios");
+    state.scenarios = data.scenarios || [];
+    $("scenarioSelect").innerHTML = state.scenarios.map(s =>
+      `<option value="${s.id}" ${s.id === data.active ? "selected" : ""}>${s.name} (${s.id})</option>`).join("");
+  } catch (err) { toast("Scenarios: " + err.message, true); }
+}
+
+async function refreshHA() {
+  try {
+    const info = await api("/api/v1/ha/token");
+    $("haInfo").textContent = info.configured
+      ? `Token configured for ${info.url} (${info.client_name || "unknown"}).`
+      : `No HA token. ${info.url}`;
+  } catch { /* ignore */ }
+}
+
+$("saveToken").onclick = () => {
+  state.token = $("token").value.trim();
+  localStorage.setItem("m2z_token", state.token);
+  toast("Token saved");
+  refresh(); refreshScenarios(); refreshHA();
+};
+$("applyScale").onclick = async () => {
+  try { await api("/api/v1/time", { method: "POST", body: { scale: Number($("scale").value) } }); refresh(); }
+  catch (err) { toast(err.message, true); }
+};
+$("togglePause").onclick = async () => {
+  const paused = !(state.snapshot && state.snapshot.time.paused);
+  try { await api("/api/v1/time", { method: "POST", body: { paused } }); refresh(); }
+  catch (err) { toast(err.message, true); }
+};
+$("stepBtn").onclick = async () => {
+  try { await api("/api/v1/time/step", { method: "POST", body: { seconds: Number($("stepSeconds").value) } }); refresh(); }
+  catch (err) { toast(err.message, true); }
+};
+$("advanceBtn").onclick = async () => {
+  try { await api("/api/v1/time/advance", { method: "POST", body: { seconds: Number($("advanceSeconds").value) } }); refresh(); }
+  catch (err) { toast(err.message, true); }
+};
+$("applyOutdoor").onclick = async () => {
+  const raw = $("outdoor").value.trim();
+  try {
+    await api("/api/v1/outdoor", { method: "PATCH", body: { value: raw === "" ? null : Number(raw) } });
+    refresh();
+  } catch (err) { toast(err.message, true); }
+};
+$("loadScenario").onclick = async () => {
+  const id = $("scenarioSelect").value;
+  try { await api(`/api/v1/scenarios/${encodeURIComponent(id)}/load`, { method: "POST" }); toast("Loaded " + id); refresh(); refreshScenarios(); }
+  catch (err) { toast(err.message, true); }
+};
+$("refreshScenarios").onclick = refreshScenarios;
+$("saveScenario").onclick = async () => {
+  const id = $("saveId").value.trim();
+  if (!id) { toast("Enter a scenario id", true); return; }
+  try { await api("/api/v1/scenarios/save-active", { method: "POST", body: { id } }); toast("Saved " + id); refreshScenarios(); }
+  catch (err) { toast(err.message, true); }
+};
+$("addFault").onclick = async () => {
+  try {
+    await api("/api/v1/faults", { method: "POST", body: { target: $("faultTarget").value, type: $("faultType").value } });
+    refresh();
+  } catch (err) { toast(err.message, true); }
+};
+$("clearFaults").onclick = async () => {
+  try { await api("/api/v1/faults", { method: "DELETE" }); refresh(); }
+  catch (err) { toast(err.message, true); }
+};
+$("haTokenBtn").onclick = async () => {
+  const token = prompt("Home Assistant long-lived access token");
+  if (!token) return;
+  try { await api("/api/v1/ha/token", { method: "POST", body: { token } }); refreshHA(); toast("HA token stored"); }
+  catch (err) { toast(err.message, true); }
+};
+
+window.toggleBoiler = async (id, enabled) => {
+  try { await api(`/api/v1/boilers/${encodeURIComponent(id)}`, { method: "PATCH", body: { enabled } }); refresh(); }
+  catch (err) { toast(err.message, true); }
+};
+window.setSetpoint = async (id, current) => {
+  const value = prompt("Boiler setpoint °C", current);
+  if (value === null) return;
+  try { await api(`/api/v1/boilers/${encodeURIComponent(id)}`, { method: "PATCH", body: { setpoint: Number(value) } }); refresh(); }
+  catch (err) { toast(err.message, true); }
+};
+window.togglePump = async (id, on) => {
+  try { await api(`/api/v1/pumps/${encodeURIComponent(id)}`, { method: "PATCH", body: { on } }); refresh(); }
+  catch (err) { toast(err.message, true); }
+};
+window.toggleCircuitPump = async (id, on) => {
+  try { await api(`/api/v1/circuits/${encodeURIComponent(id)}/pump`, { method: "PATCH", body: { on } }); refresh(); }
+  catch (err) { toast(err.message, true); }
+};
+window.moveMixer = async (circuitId, position) => {
+  try { await api(`/api/v1/circuits/${encodeURIComponent(circuitId)}/mixer`, { method: "PATCH", body: { position } }); refresh(); }
+  catch (err) { toast(err.message, true); }
+};
+window.moveMixerId = async (id, position) => {
+  try { await api(`/api/v1/mixers/${encodeURIComponent(id)}`, { method: "PATCH", body: { position } }); refresh(); }
+  catch (err) { toast(err.message, true); }
+};
+window.toggleValve = async (id, on) => {
+  try { await api(`/api/v1/radiator-valves/${encodeURIComponent(id)}`, { method: "PATCH", body: { on } }); refresh(); }
+  catch (err) { toast(err.message, true); }
+};
+window.setACTarget = async (id, current) => {
+  const value = prompt("AC target °C", current);
+  if (value === null) return;
+  try { await api(`/api/v1/acs/${encodeURIComponent(id)}`, { method: "PATCH", body: { target: Number(value) } }); refresh(); }
+  catch (err) { toast(err.message, true); }
+};
+window.setACMode = async (id, mode) => {
+  try { await api(`/api/v1/acs/${encodeURIComponent(id)}`, { method: "PATCH", body: { mode } }); refresh(); }
+  catch (err) { toast(err.message, true); }
+};
+window.removeFault = async (id) => {
+  try { await api(`/api/v1/faults/${encodeURIComponent(id)}`, { method: "DELETE" }); refresh(); }
+  catch (err) { toast(err.message, true); }
+};
+
+refresh();
+refreshScenarios();
+refreshHA();
+setInterval(refresh, 2000);
+</script>
+</body>
+</html>

@@ -1,0 +1,101 @@
+load_scenario:
+  name: Load scenario
+  description: Load a stored simulator scenario and reset the plant.
+  fields:
+    scenario_id:
+      name: Scenario ID
+      required: true
+      selector:
+        text:
+
+save_scenario:
+  name: Save scenario
+  description: Save the live simulator state as a scenario.
+  fields:
+    scenario_id:
+      name: Scenario ID
+      required: true
+      selector:
+        text:
+    name:
+      name: Name
+      selector:
+        text:
+
+set_time_scale:
+  name: Set time scale
+  description: Change the simulator time scale (1-300).
+  fields:
+    scale:
+      name: Scale
+      required: true
+      selector:
+        number:
+          min: 1
+          max: 300
+          step: 1
+
+pause:
+  name: Pause or resume
+  description: Pause or resume the simulator clock.
+  fields:
+    paused:
+      name: Paused
+      required: true
+      selector:
+        boolean:
+
+advance:
+  name: Advance time
+  description: Advance the simulator by a number of simulated seconds.
+  fields:
+    seconds:
+      name: Seconds
+      required: true
+      selector:
+        number:
+          min: 1
+          max: 2592000
+          step: 1
+
+inject_fault:
+  name: Inject fault
+  description: Inject a device or sensor fault.
+  fields:
+    target:
+      name: Target device or sensor
+      required: true
+      selector:
+        text:
+    fault_type:
+      name: Fault type
+      required: true
+      selector:
+        text:
+    params:
+      name: Parameters
+      selector:
+        object:
+
+clear_faults:
+  name: Clear faults
+  description: Clear every active simulator fault.
+
+snapshot_ha:
+  name: Snapshot HA
+  description: Capture the current Home Assistant configuration.
+  fields:
+    note:
+      name: Note
+      selector:
+        text:
+
+restore_ha:
+  name: Restore HA
+  description: Request a Home Assistant profile restore.
+  fields:
+    snapshot_id:
+      name: Snapshot ID
+      required: true
+      selector:
+        text:

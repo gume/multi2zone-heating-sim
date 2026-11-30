@@ -1,0 +1,71 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Heating simulator",
+        "description": "Connect Home Assistant to the simulator API.",
+        "data": {
+          "url": "Simulator URL",
+          "token": "API token",
+          "prefix": "Entity prefix",
+          "scan_interval": "Polling interval (s)"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Cannot reach the simulator or the API token is invalid."
+    },
+    "abort": {
+      "already_configured": "This simulator is already configured."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Heating simulator options",
+        "data": {
+          "scan_interval": "Polling interval (s)",
+          "token": "API token"
+        }
+      }
+    }
+  },
+  "services": {
+    "load_scenario": {
+      "name": "Load scenario",
+      "description": "Load a stored simulator scenario."
+    },
+    "save_scenario": {
+      "name": "Save scenario",
+      "description": "Save the live simulator state as a scenario."
+    },
+    "set_time_scale": {
+      "name": "Set time scale",
+      "description": "Change the simulator time scale."
+    },
+    "pause": {
+      "name": "Pause or resume",
+      "description": "Pause or resume the simulator clock."
+    },
+    "advance": {
+      "name": "Advance time",
+      "description": "Advance the simulator by a number of seconds."
+    },
+    "inject_fault": {
+      "name": "Inject fault",
+      "description": "Inject a device or sensor fault."
+    },
+    "clear_faults": {
+      "name": "Clear faults",
+      "description": "Clear every active simulator fault."
+    },
+    "snapshot_ha": {
+      "name": "Snapshot HA",
+      "description": "Capture the current Home Assistant configuration."
+    },
+    "restore_ha": {
+      "name": "Restore HA",
+      "description": "Request a Home Assistant profile restore."
+    }
+  }
+}

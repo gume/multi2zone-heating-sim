@@ -1,0 +1,11 @@
+{
+  "domain": "heating_sim_bridge",
+  "name": "Heating Simulator Bridge",
+  "codeowners": [],
+  "config_flow": true,
+  "documentation": "https://github.com/multi2zone/multi2zone-heating-sim",
+  "iot_class": "local_polling",
+  "issue_tracker": "https://github.com/multi2zone/multi2zone-heating-sim/issues",
+  "requirements": [],
+  "version": "0.1.0"
+}

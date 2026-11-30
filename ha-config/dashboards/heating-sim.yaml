@@ -1,0 +1,91 @@
+title: Heating simulator
+views:
+  - title: Overview
+    path: overview
+    icon: mdi:home-thermometer
+    cards:
+      - type: markdown
+        content: |
+          ## Multi2Zone heating simulator
+          The simulator exposes devices and sensors. Room demand and boiler
+          decisions belong to `multizone_heating`, HeatpumpsN and optional
+          VTherm, not to the simulator.
+
+          Use the **Simulator** view to pause, step or rescale time.
+      - type: entities
+        title: Simulator
+        entities:
+          - sensor.hsim_sim_time
+          - number.hsim_time_scale
+          - switch.hsim_paused
+          - select.hsim_scenario
+          - sensor.hsim_outdoor_temperature
+      - type: entities
+        title: Boiler
+        entities:
+          - switch.hsim_boiler_main_enable
+          - number.hsim_boiler_main_setpoint
+          - sensor.hsim_boiler_main_flow_temperature
+          - sensor.hsim_boiler_main_return_temperature
+          - binary_sensor.hsim_boiler_main_firing
+          - binary_sensor.hsim_boiler_main_fault
+      - type: entities
+        title: Circuits
+        entities:
+          - sensor.hsim_circuit_ground_flow_temperature
+          - sensor.hsim_circuit_ground_return_temperature
+          - sensor.hsim_circuit_upstairs_flow_temperature
+          - sensor.hsim_circuit_upstairs_return_temperature
+          - valve.hsim_mixer_ground
+          - switch.hsim_pump_ground_enable
+          - switch.hsim_pump_upstairs_enable
+      - type: entities
+        title: Rooms
+        entities:
+          - sensor.hsim_sensor_living_temp
+          - sensor.hsim_sensor_kitchen_temp
+          - sensor.hsim_sensor_hall_temp
+          - sensor.hsim_sensor_bedroom_temp
+          - sensor.hsim_sensor_office_temp
+
+  - title: Devices
+    path: devices
+    icon: mdi:radiator
+    cards:
+      - type: entities
+        title: Radiator valves
+        entities:
+          - switch.hsim_valve_living_enable
+          - switch.hsim_valve_kitchen_enable
+          - switch.hsim_valve_hall_enable
+          - switch.hsim_valve_bedroom_enable
+          - switch.hsim_valve_office_enable
+      - type: entities
+        title: ACs
+        entities:
+          - climate.hsim_ac_living
+          - climate.hsim_ac_office
+      - type: entities
+        title: Faults
+        entities:
+          - binary_sensor.hsim_pump_ground_fault
+          - binary_sensor.hsim_mixer_ground_fault
+          - binary_sensor.hsim_valve_living_fault
+          - binary_sensor.hsim_ac_living_fault
+
+  - title: Simulator
+    path: simulator
+    icon: mdi:timer-cog
+    cards:
+      - type: entities
+        title: Time control
+        entities:
+          - sensor.hsim_sim_time
+          - number.hsim_time_scale
+          - switch.hsim_paused
+          - select.hsim_scenario
+      - type: markdown
+        content: |
+          Time scale above 10x makes real-time HA control loops lag. Use 10x
+          for VTherm demos, 60x for visual demos and 100x-300x for
+          device/physics-only demos.

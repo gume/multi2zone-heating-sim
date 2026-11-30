@@ -1,0 +1,24 @@
+[project]
+name = "multi2zone-heating-simulator"
+version = "0.1.0"
+description = "Device-level heating simulator for the Multi2Zone testbed"
+requires-python = ">=3.11"
+dependencies = [
+  "fastapi>=0.115",
+  "uvicorn[standard]>=0.34",
+  "pydantic>=2.10",
+  "PyYAML>=6.0",
+  "httpx>=0.28",
+  "paho-mqtt>=2.1",
+]
+
+[project.optional-dependencies]
+test = [
+  "pytest>=8.0",
+  "httpx>=0.28",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "-q"
