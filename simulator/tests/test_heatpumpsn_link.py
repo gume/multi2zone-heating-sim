@@ -11,7 +11,7 @@ from app.models import Scenario
 from app.plant import Plant
 
 REPO = Path(__file__).resolve().parents[2]
-SCENARIO = REPO / "scenarios" / "demo-heatpumpsn.yaml"
+SCENARIO = REPO / "scenarios" / "demo-basic.yaml"
 
 
 @pytest.fixture()

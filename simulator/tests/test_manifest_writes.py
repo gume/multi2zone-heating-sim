@@ -6,6 +6,8 @@ import dataclasses
 
 from fastapi.testclient import TestClient
 
+import yaml
+
 from app.config import Settings
 from app.main import create_app
 from app.manifest import build_manifest
@@ -27,12 +29,30 @@ def _sample_value(entry: dict) -> object:
     return True
 
 
-def test_all_writable_entries_are_addressable(settings: Settings, scenario: Scenario) -> None:
-    manifest = build_manifest(scenario)
-    writable = [entry for entry in manifest["entries"] if entry["writable"]]
-    assert writable, "expected writable entities"
+def _import_plain_plant(api, scenario: Scenario) -> None:
+    """Switch to the controller-free plant so the simulator owns every device."""
+    imported = api.post(
+        "/api/v1/scenarios/import",
+        content=yaml.safe_dump(scenario.model_dump(mode="json")),
+        headers={"Content-Type": "application/x-yaml"},
+    )
+    assert imported.status_code == 200, imported.text
+    assert api.post("/api/v1/scenarios/test-basic/load").status_code == 200
 
+
+def test_all_writable_entries_are_addressable(
+    settings: Settings, scenario: Scenario, plain_scenario: Scenario
+) -> None:
+    diag = settings.scenarios_dir.parent / "diag.json"
     with TestClient(create_app(settings)) as api:
+        _import_plain_plant(api, plain_scenario)
+        manifest = api.get("/api/v1/manifest").json()
+        writable = [entry for entry in manifest["entries"] if entry["writable"]]
+        assert writable, "expected writable entities"
+
+        # Probe the scenario selector last: it reloads the plant, which would
+        # leave every later entry pointing at a different scenario.
+        writable.sort(key=lambda item: item["platform"] == "select")
         for entry in writable:
             write = entry["write"]
             method = write["method"]
@@ -48,8 +68,11 @@ def test_all_writable_entries_are_addressable(settings: Settings, scenario: Scen
             assert response.status_code < 400, f"{entry['key']} -> {method} {path}: {response.text}"
 
 
-def test_writes_reach_the_plant(settings: Settings, scenario: Scenario) -> None:
+def test_writes_reach_the_plant(
+    settings: Settings, scenario: Scenario, plain_scenario: Scenario
+) -> None:
     with TestClient(create_app(settings)) as api:
+        _import_plain_plant(api, plain_scenario)
         manifest = api.get("/api/v1/manifest").json()
         entries = {entry["key"]: entry for entry in manifest["entries"]}
 

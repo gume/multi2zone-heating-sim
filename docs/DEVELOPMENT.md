@@ -25,7 +25,7 @@ SIM_API_TOKEN= .venv/bin/uvicorn app.main:app --reload --port 8088
 ```
 
 Open <http://localhost:8088>. With an empty `SIM_API_TOKEN`, authentication is
-disabled. The simulator loads `demo-basic` on startup.
+disabled. The simulator loads `demo-basic` (the HeatpumpsN scene) on startup.
 
 ## Run tests
 

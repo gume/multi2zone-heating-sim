@@ -24,7 +24,10 @@ def test_health_and_state(settings: Settings) -> None:
         state = api.get("/api/v1/state").json()
         assert state["scenario"]["id"] == "demo-basic"
         assert "boiler.main" in state["boilers"]
-        assert len(state["rooms"]) == 5
+        # The default demo binds its boiler and pumps to the HeatpumpsN controller.
+        assert len(state["rooms"]) == 6
+        assert state["boilers"]["boiler.main"]["controlled_by"] == "heatpumpsn"
+        assert state["pumps"]["pump.rad1"]["controlled_by"] == "heatpumpsn"
         assert state["time"]["scale"] == 60
 
 
@@ -37,8 +40,8 @@ def test_manifest_contains_device_entities(settings: Settings) -> None:
         assert entries[("boiler.main", "enabled")]["write"]["path"] == "/api/v1/boilers/boiler.main"
         assert entries[("boiler.main", "enabled")]["object_id"] == "hsim_boiler_main_enable"
         assert entries[("sensor.living_temp", "temperature")]["object_id"] == "hsim_sensor_living_temp"
-        assert ("ac.living", "climate") in entries
-        assert entries[("ac.living", "climate")]["platform"] == "climate"
+        assert ("valve.living", "on") in entries
+        assert entries[("valve.living", "on")]["platform"] == "switch"
         assert ("sensor.living_temp", "temperature") in entries
         assert entries[("time", "sim_time")]["platform"] == "sensor"
 
@@ -54,14 +57,14 @@ def test_advance_and_actuators(settings: Settings) -> None:
         assert result["enabled"] is False
         assert result["setpoint"] == 50
 
-        result = api.patch("/api/v1/circuits/circuit.ground/pump", json={"on": False}).json()
+        result = api.patch("/api/v1/circuits/circuit.rad1/pump", json={"on": False}).json()
         assert result["pump_on"] is False
 
         result = api.patch("/api/v1/radiator-valves/valve.living", json={"on": False}).json()
         assert result["on"] is False
 
-        result = api.patch("/api/v1/acs/ac.living", json={"mode": "off"}).json()
-        assert result["mode"] == "off"
+        result = api.patch("/api/v1/radiator-valves/valve.living", json={"on": True}).json()
+        assert result["on"] is True
 
         result = api.patch("/api/v1/sensors/sensor.living_temp", json={"value": 17.5}).json()
         assert result["value"] == 17.5
@@ -139,8 +142,17 @@ def test_validation_reports_errors(settings: Settings, scenario_data: dict) -> N
         assert any("unknown boiler" in error for error in result["errors"])
 
 
-def test_test_hooks(settings: Settings) -> None:
+def test_test_hooks(settings: Settings, plain_scenario) -> None:
+    # The test hooks are plant-level checks: run them on the controller-free
+    # fixture so the boiler behaves on its own.
     with client(settings) as api:
+        imported = api.post(
+            "/api/v1/scenarios/import",
+            content=yaml.safe_dump(plain_scenario.model_dump(mode="json")),
+            headers={"Content-Type": "application/x-yaml"},
+        )
+        assert imported.status_code == 200, imported.text
+        assert api.post("/api/v1/scenarios/test-basic/load").status_code == 200
         waited = api.post(
             "/api/v1/test/wait",
             json={
@@ -167,7 +179,8 @@ def test_test_hooks(settings: Settings) -> None:
             json={
                 "assertions": [
                     {"condition": "len(rooms) == 5", "message": "five rooms"},
-                    {"condition": "boilers['boiler.main']['enabled'] == True", "message": "boiler enabled"},
+                    {"condition": "circuits['circuit.ground']['pump_on'] == True", "message": "ground pump runs"},
+                    {"condition": "boilers['boiler.main']['controlled_by'] == 'simulator'", "message": "plain plant"},
                 ]
             },
         ).json()

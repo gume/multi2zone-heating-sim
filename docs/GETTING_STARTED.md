@@ -120,7 +120,7 @@ Entity naming: `sensor.hsim_<type>_<name>_<signal>`, for example
 ## 5. First demo (5 minutes)
 
 ```bash
-make demo          # load demo-basic and run at 60x
+make demo          # load demo-basic (HeatpumpsN scene) and run at 60x
 ```
 
 1. Open the simulator UI. Note `Room living room` temperature and the boiler
@@ -271,7 +271,7 @@ generated HA state, keeping source and scenarios.
 ## 10. Useful commands
 
 ```bash
-make demo         # load demo-basic, 60x
+make demo         # load demo-basic (HeatpumpsN scene), 60x
 make test         # simulator tests
 make e2e          # smoke test against the running stack
 make provision    # re-run HA provisioning

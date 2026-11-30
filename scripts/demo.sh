@@ -18,8 +18,8 @@ if [[ -n "$TOKEN" ]]; then
   auth=(-H "Authorization: Bearer $TOKEN")
 fi
 
-echo "Loading demo-basic and setting 60x continuous time..."
-curl -fsS "${auth[@]}" -X POST "$SIM_URL/api/v1/scenarios/demo-basic/load" >/dev/null
+echo "Loading demo-basic (HeatpumpsN controller scene) and setting 60x..."
+curl -fsS "${auth[@]}" -X POST "$SIM_URL/api/v1/scenarios/demo-basic/load" -o /dev/null
 curl -fsS "${auth[@]}" -X POST -H 'Content-Type: application/json' \
   -d '{"scale": 60, "paused": false, "mode": "continuous"}' \
   "$SIM_URL/api/v1/time" >/dev/null

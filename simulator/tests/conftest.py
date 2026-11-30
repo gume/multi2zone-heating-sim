@@ -13,9 +13,14 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 SCENARIOS = REPO_ROOT / "scenarios"
 
 
+PLAIN_PLANT = Path(__file__).parent / "fixtures" / "plain_plant.yaml"
+
+
 @pytest.fixture()
 def scenario_data() -> dict:
-    return yaml.safe_load((SCENARIOS / "demo-basic.yaml").read_text(encoding="utf-8"))
+    # A plain plant without HeatpumpsN bindings: these tests exercise the
+    # simulator's own boiler/pump/mixer behaviour.
+    return yaml.safe_load(PLAIN_PLANT.read_text(encoding="utf-8"))
 
 
 @pytest.fixture()
@@ -38,3 +43,9 @@ def settings(tmp_path: Path) -> Settings:
         mqtt_base="m2z",
         bridge_mode="rest",
     )
+
+
+@pytest.fixture()
+def plain_scenario(scenario: Scenario) -> Scenario:
+    """The plain-plant scenario as a model (imported by API tests when needed)."""
+    return scenario

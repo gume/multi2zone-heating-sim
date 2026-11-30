@@ -34,11 +34,13 @@
   .badge { padding: 2px 8px; border-radius: 999px; background: var(--panel2); color: var(--muted); font-size: 12px; }
   .badge.ok { color: var(--ok); }
   .badge.bad { color: var(--bad); }
-  main { display: grid; grid-template-columns: 300px 1fr; gap: 16px; padding: 16px; align-items: start; }
-  @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+  main { display: grid; grid-template-columns: 320px minmax(0, 1fr); gap: 16px; padding: 16px; align-items: start; }
+  main > * { min-width: 0; }
+  @media (max-width: 1100px) { main { grid-template-columns: minmax(0, 1fr); } }
   .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px; }
   .panel h2 { margin: 0 0 10px; font-size: 13px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); }
-  .stack { display: grid; gap: 10px; }
+  .stack { display: grid; gap: 10px; min-width: 0; }
+  .stack > * { min-width: 0; }
   label { display: grid; gap: 4px; font-size: 12px; color: var(--muted); }
   input, select, button {
     font: inherit; color: var(--text); background: var(--panel2);
@@ -49,15 +51,17 @@
   button.primary { background: var(--accent); color: #04101f; border-color: var(--accent); font-weight: 600; }
   button.warm { background: var(--warm); color: #1a0d00; border-color: var(--warm); font-weight: 600; }
   button.small { padding: 3px 7px; font-size: 12px; }
+  #faultList .fault span { overflow-wrap: anywhere; min-width: 0; }
   .row { display: flex; gap: 8px; align-items: end; }
   .row > * { flex: 1; }
-  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 12px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; }
+  .grid > * { min-width: 0; }
   .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px; }
-  .card h3 { margin: 0 0 8px; font-size: 14px; display: flex; justify-content: space-between; gap: 8px; }
-  .card .sub { color: var(--muted); font-size: 12px; margin-bottom: 8px; }
+  .card h3 { margin: 0 0 8px; font-size: 14px; display: flex; justify-content: space-between; gap: 8px; overflow-wrap: anywhere; }
+  .card .sub { color: var(--muted); font-size: 12px; margin-bottom: 8px; overflow-wrap: anywhere; }
   .kv { display: grid; grid-template-columns: 1fr auto; gap: 4px 10px; font-size: 13px; }
   .kv .k { color: var(--muted); }
-  .kv .v { text-align: right; font-variant-numeric: tabular-nums; }
+  .kv .v { text-align: right; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
   .actions { display: flex; gap: 6px; margin-top: 10px; flex-wrap: wrap; }
   .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; margin-right: 6px; background: var(--muted); }
   .dot.on { background: var(--ok); }

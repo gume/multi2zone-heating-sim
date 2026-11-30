@@ -23,7 +23,7 @@ from app.models import Scenario
 REPO = Path(__file__).resolve().parents[2]
 SCHEMATIC_JS = REPO / "simulator" / "app" / "web" / "schematic.js"
 DEMO = REPO / "scenarios" / "demo-basic.yaml"
-HEATPUMPSN = REPO / "scenarios" / "demo-heatpumpsn.yaml"
+HEATPUMPSN = REPO / "scenarios" / "demo-basic.yaml"
 
 RENDER_SCRIPT = r"""
 const fs = require("fs");
@@ -111,6 +111,9 @@ def test_heatpumpsn_scene_keeps_controller_circuits(node_binary: str) -> None:
     assert scenario.validate_refs() == []
     assert len(layout["circuits"]) == 3
     assert {c[0] for c in layout["circuits"]} == {"circuit.rad1", "circuit.rad2", "circuit.floor"}
+    # The default demo binds the boiler, pumps and floor mixer to HeatpumpsN.
+    assert scenario.boilers[0].controller is not None
+    assert all(pump.controller is not None for pump in scenario.pumps)
     _assert_inside(layout)
     _assert_no_overlap(layout["rooms"])
 

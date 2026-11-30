@@ -16,9 +16,8 @@ HA (MQTT)  <──  mosquitto  <──  heatpumpsn-mock  <──REST──  adap
 
 ```bash
 docker compose up -d --build
-# afterwards, load the controller demo scene:
-curl -X POST -H "Authorization: Bearer $SIM_API_TOKEN" \
-  http://localhost:8088/api/v1/scenarios/demo-heatpumpsn/load
+# demo-basic (the controller scene) loads on startup; reload it any time with:
+make demo
 ```
 
 In Home Assistant the **HeatpumpsN** dashboard view shows:
@@ -42,7 +41,7 @@ LWT `offline`).
 
 ## Ownership
 
-The `demo-heatpumpsn` scenario binds the controller to the plant:
+The default `demo-basic` scenario binds the controller to the plant:
 
 ```yaml
 boilers:
@@ -68,8 +67,8 @@ physics (flow temperature, radiator output, room temperature). `GET
 ```
 
 Devices without a controller link keep the simulator's own behaviour (boiler
-setpoint regulation, pump overrun, mixer travel), which is what `demo-basic`
-uses.
+setpoint regulation, pump overrun, mixer travel), which is what the plain
+plant template (`scenarios/templates/basic.yaml`) uses.
 
 ## Demand flow in the demo
 

@@ -71,23 +71,19 @@ curl -H "Authorization: Bearer $SIM_API_TOKEN" \
   http://localhost:8088/api/v1/state
 ```
 
-## HeatpumpsN demo
+## HeatpumpsN demo (the default scenario)
 
 The stack includes a HeatpumpsN controller double that publishes the same MQTT
 topics as the real `esp32dev_sim` firmware, so Home Assistant discovers it via
-the MQTT integration. Load the controller scene with:
-
-```bash
-curl -X POST -H "Authorization: Bearer $SIM_API_TOKEN" \
-  http://localhost:8088/api/v1/scenarios/demo-heatpumpsn/load
-```
-
-Then open the **HeatpumpsN** dashboard view. See [docs/HEATPUMPSN.md](docs/HEATPUMPSN.md).
+the MQTT integration. The default `demo-basic` scenario binds the boiler, the
+three circuit pumps and the floor mixer to that controller and is loaded at
+startup. See [docs/HEATPUMPSN.md](docs/HEATPUMPSN.md).
 
 ## Demo scenario
 
-The default scenario is `demo-basic`: one boiler, two circuits, five rooms,
-radiator valves and two ACs. Load it from the UI or:
+The default scenario is `demo-basic`: a HeatpumpsN-owned boiler, three circuits
+(two radiator loops and one floor loop with mixer), six rooms, radiator valves
+and a bathroom floor loop. Load it from the UI or:
 
 ```bash
 curl -X POST -H "Authorization: Bearer $SIM_API_TOKEN" \

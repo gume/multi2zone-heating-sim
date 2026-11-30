@@ -12,7 +12,7 @@ help:
 	@echo "  reset      stop and remove generated state (keeps tracked files)"
 	@echo "  test       run simulator tests"
 	@echo "  e2e        run end-to-end tests against a running stack"
-	@echo "  demo       load demo-basic and print URLs"
+	@echo "  demo       load demo-basic (HeatpumpsN scene) and print URLs"
 	@echo "  provision  provision HA owner/token/bridge"
 	@echo "  ha-restore restore an HA profile (SNAPSHOT=...)"
 

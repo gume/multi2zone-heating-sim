@@ -9,7 +9,7 @@ targets or controllers.
 ```
 scenarios/
   templates/          # read-only templates
-  demo-basic.yaml     # stored scenarios
+  demo-basic.yaml     # the default HeatpumpsN scene
   external/           # imported by other projects
 ```
 
