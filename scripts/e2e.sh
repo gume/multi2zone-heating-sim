@@ -25,7 +25,7 @@ echo "1. health"
 curl -fsS "$SIM_URL/api/v1/health" | json "d['status']"
 
 echo "2. load demo scenario"
-curl -fsS "${auth[@]}" -X POST "$SIM_URL/api/v1/scenarios/demo-basic/load" >/dev/null
+curl -fsS "${auth[@]}" -X POST "$SIM_URL/api/v1/scenarios/demo-basic/load" -o /dev/null
 
 echo "3. manifest"
 manifest="$(curl -fsS "${auth[@]}" "$SIM_URL/api/v1/manifest")"

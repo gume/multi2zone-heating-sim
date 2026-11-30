@@ -37,7 +37,7 @@ services:
       - m2z
 
   homeassistant:
-    image: ${HA_IMAGE:-ghcr.io/home-assistant/home-assistant:stable}
+    image: ${HA_IMAGE:-ghcr.io/home-assistant/home-assistant:2026.11.0}
     container_name: m2z-homeassistant
     restart: unless-stopped
     ports:

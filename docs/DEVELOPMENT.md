@@ -121,6 +121,23 @@ Adapter environment:
 - `HPN_CIRCUIT_MAP`: JSON map `{"circuit.ground": "pump_rad1"}`.
 - `HPN_DEMANDS`: JSON map `{"circuit.ground": "heating_loop_1"}`.
 
+## HA smoke test
+
+With the stack running and a HA token (see `GET /api/v1/ha/token` on the
+simulator), call a few services and check the simulator:
+
+```bash
+HATOKEN=...   # token from the simulator
+curl -s -X POST -H "Authorization: Bearer $HATOKEN" -H 'Content-Type: application/json' \
+  -d '{"entity_id":"switch.hsim_valve_living_enable"}' \
+  http://localhost:8123/api/services/switch/turn_off
+
+curl -s -H "Authorization: Bearer $SIM_API_TOKEN" http://localhost:8088/api/v1/state
+```
+
+Valve position uses the HA service name `valve.set_valve_position`, not
+`valve.set_position`.
+
 ## MQTT
 
 `BRIDGE_MODE` controls the transport:

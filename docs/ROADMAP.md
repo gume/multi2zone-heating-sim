@@ -18,8 +18,10 @@
 | HeatpumpsN adapter | Done, initial version |
 | HA provisioner | Done, initial version |
 | HA dashboard and base config | Done |
-| Simulator tests | 20 passing |
+| Simulator tests | 22 passing (`make test`) |
 | HA profile capture/restore | Capture implemented; restore via host script |
+| Stack verification | 60 entities in HA 2026.11.0; writes, climate, faults, services, MQTT, snapshot verified |
+| Continuous integration | GitHub Actions: pytest, compose validation, Python compile |
 
 ## Next steps
 
