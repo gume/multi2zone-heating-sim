@@ -66,6 +66,33 @@
   .section-title { display: flex; align-items: baseline; gap: 10px; margin: 4px 0 10px; }
   .section-title h2 { margin: 0; font-size: 14px; }
   .section-title span { color: var(--muted); font-size: 12px; }
+  /* ---------- scene panel ---------- */
+  .scene-panel { padding: 10px 14px 6px; }
+  .scene-panel .head { display: flex; align-items: center; gap: 10px; margin-bottom: 6px; }
+  .scene-panel .head h2 { margin: 0; font-size: 13px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); }
+  .scene-panel .head .spacer { flex: 1; }
+  .scene-mini { width: 100%; height: 380px; overflow: hidden; border-radius: 8px; background: #10161d; }
+  .scene-mini .sch-svg { width: 100%; height: 100%; display: block; }
+
+  /* ---------- scene overlay ---------- */
+  .scene-overlay { position: fixed; inset: 0; background: rgba(6, 10, 14, .92); z-index: 20; display: none; flex-direction: column; }
+  .scene-overlay.open { display: flex; }
+  .scene-overlay .bar { display: flex; align-items: center; gap: 10px; padding: 10px 18px; border-bottom: 1px solid var(--line); }
+  .scene-overlay .bar h2 { margin: 0; font-size: 15px; }
+  .scene-overlay .bar .spacer { flex: 1; }
+  .scene-overlay .body { flex: 1; display: grid; grid-template-columns: 1fr 340px; min-height: 0; }
+  .scene-overlay .drawing { overflow: auto; padding: 14px; }
+  .scene-overlay .drawing .sch-svg { width: 100%; height: auto; display: block; background: #10161d; border-radius: 10px; }
+  .scene-editor { border-left: 1px solid var(--line); overflow: auto; padding: 12px 14px; background: var(--panel); }
+  .scene-editor h3 { margin: 14px 0 6px; font-size: 11px; text-transform: uppercase; letter-spacing: .1em; color: var(--muted); }
+  .scene-editor h3:first-child { margin-top: 0; }
+  .scene-editor label { font-size: 11px; }
+  #sceneEditor .sch-svg { max-height: 46vh; }
+  .scene-editor input, .scene-editor select { padding: 4px 6px; font-size: 12px; }
+  .scene-editor .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .scene-editor .apply-row { position: sticky; bottom: 0; background: var(--panel); padding-top: 10px; display: flex; gap: 8px; }
+  .scene-editor .dirty { color: var(--warm); font-size: 11px; }
+
   #toast {
     position: fixed; right: 18px; bottom: 18px; max-width: 420px;
     background: var(--panel2); border: 1px solid var(--line); border-left: 4px solid var(--accent);
@@ -123,6 +150,17 @@
         </label>
         <button id="applyOutdoor">Apply outdoor</button>
       </div>
+    </section>
+
+    <section class="panel scene-panel">
+      <div class="head">
+        <h2>Scene</h2>
+        <span id="sceneName" class="muted tiny"></span>
+        <div class="spacer"></div>
+        <button id="openScene" class="small primary">Open</button>
+      </div>
+      <div id="sceneMini" class="scene-mini"></div>
+      <div class="muted tiny" style="margin: 4px 0 6px">Boiler → circuits → radiators / ACs → rooms. Colours follow the live temperatures.</div>
     </section>
 
     <section class="panel">
@@ -183,11 +221,29 @@
   </div>
 </main>
 
+<div id="sceneOverlay" class="scene-overlay">
+  <div class="bar">
+    <h2>Scene</h2>
+    <span id="sceneTitle" class="muted tiny"></span>
+    <div class="spacer"></div>
+    <span id="sceneDirty" class="dirty"></span>
+    <button id="sceneApply" class="primary">Apply &amp; reload</button>
+    <button id="sceneClose">Close</button>
+  </div>
+  <div class="body">
+    <div class="drawing" id="sceneCanvas"></div>
+    <aside class="scene-editor" id="sceneEditor"></aside>
+  </div>
+</div>
+
 <div id="toast"></div>
 
+<link rel="stylesheet" href="schematic.css">
+<script src="schematic.js"></script>
 <script>
 const $ = (id) => document.getElementById(id);
-const state = { token: localStorage.getItem("m2z_token") || "", snapshot: null, scenarios: [] };
+const queryToken = new URLSearchParams(location.search).get("token");
+const state = { token: queryToken || localStorage.getItem("m2z_token") || "", snapshot: null, scenarios: [], scenario: null, draft: null };
 $("token").value = state.token;
 
 function toast(message, bad = false) {
@@ -233,6 +289,254 @@ function card(title, subtitle, body, actions = "") {
 
 function kv(k, v) { return `<span class="k">${k}</span><span class="v">${v}</span>`; }
 
+// ------------------------------------------------------------------ scene
+
+async function loadScenarioDetail(id) {
+  try {
+    if (!state.scenario || state.scenario.id !== id) {
+      state.scenario = await api(`/api/v1/scenarios/${encodeURIComponent(id)}`);
+    }
+    return state.scenario;
+  } catch (err) {
+    toast("Scenario: " + err.message, true);
+    return null;
+  }
+}
+
+// Cheap repaint of the scene views on every poll (2 s); rebuilds only on change.
+function refreshScene(snapshot) {
+  if (!state.scenario) return;
+  if ($("sceneOverlay").classList.contains("open")) {
+    if (!$("sceneCanvas").querySelector("svg") && window.Schematic.moveTo($("sceneCanvas"))) {
+      // Attached for the first time in this open.
+    }
+    window.Schematic.refresh(snapshot);
+  } else if ($("sceneMini").querySelector("svg")) {
+    window.Schematic.refresh(snapshot);
+  }
+}
+
+// Full scene refresh: reloads the scenario detail if needed, redraws both views.
+async function refreshSceneViews(force) {
+  const snapshot = state.snapshot;
+  if (!snapshot) return;
+  const scenario = await loadScenarioDetail(snapshot.scenario.id);
+  if (!scenario) return;
+  $("sceneName").textContent = scenario.name || scenario.id;
+  const canvas = $("sceneCanvas").querySelector("svg");
+  const mini = $("sceneMini").querySelector("svg");
+  if (force || !canvas || !mini) {
+    window.Schematic.render($("sceneMini"), scenario, snapshot);
+    if (force || $("sceneOverlay").classList.contains("open")) {
+      $("sceneTitle").textContent = `${scenario.name || scenario.id} — ${scenario.rooms.length} rooms, ${scenario.circuits.length} circuits`;
+      window.Schematic.render($("sceneCanvas"), scenario, snapshot);
+    }
+  } else {
+    window.Schematic.refresh(snapshot);
+  }
+}
+
+
+const SPECS = {
+  boiler: [
+    { key: "power_kw", label: "power (kW)", type: "number", step: 0.5, min: 1 },
+    { key: "setpoint", label: "setpoint (°C)", type: "number", step: 0.5, min: 20, max: 90 },
+    { key: "thermal_capacity_kj_per_k", label: "capacity (kJ/K)", type: "number", step: 5, min: 10 },
+    { key: "efficiency", label: "efficiency", type: "number", step: 0.01, min: 0.5, max: 1 },
+    { key: "min_on_s", label: "min on (s)", type: "number", step: 10, min: 0 },
+    { key: "min_off_s", label: "min off (s)", type: "number", step: 10, min: 0 },
+  ],
+  circuit: [
+    { key: "supply_setpoint", label: "supply setpoint (°C)", type: "number", step: 0.5, min: 20, max: 90 },
+    { key: "pipe_thermal_capacity_kj_per_k", label: "pipe capacity (kJ/K)", type: "number", step: 5, min: 1 },
+  ],
+  mixer: [
+    { key: "travel_s", label: "travel time (s)", type: "number", step: 5, min: 5 },
+    { key: "initial_position", label: "initial position (%)", type: "number", step: 1, min: 0, max: 100 },
+    { key: "min_position", label: "min position (%)", type: "number", step: 1, min: 0, max: 100 },
+    { key: "max_position", label: "max position (%)", type: "number", step: 1, min: 0, max: 100 },
+  ],
+  pump: [
+    { key: "power_w", label: "power (W)", type: "number", step: 1, min: 0 },
+    { key: "overrun_s", label: "overrun (s)", type: "number", step: 10, min: 0 },
+  ],
+  radiator: [
+    { key: "power_kw_at_dt50", label: "power at ΔT50 (kW)", type: "number", step: 0.1, min: 0.1 },
+  ],
+  room: [
+    { key: "volume_m3", label: "volume (m³)", type: "number", step: 1, min: 5 },
+    { key: "ua_w_per_k", label: "UA (W/K)", type: "number", step: 5, min: 0 },
+    { key: "thermal_capacity_kj_per_k", label: "capacity (kJ/K)", type: "number", step: 500, min: 500 },
+    { key: "internal_gain_kw", label: "internal gain (kW)", type: "number", step: 0.05, min: 0 },
+    { key: "initial_temperature", label: "start temp (°C)", type: "number", step: 0.5, min: -10, max: 40 },
+  ],
+  ac: [
+    { key: "power_kw", label: "power (kW)", type: "number", step: 0.1, min: 0.3 },
+    { key: "target", label: "target (°C)", type: "number", step: 0.5, min: 5, max: 35 },
+    { key: "sensor_offset_c", label: "sensor offset (°C)", type: "number", step: 0.1, min: -5, max: 5 },
+    { key: "hysteresis_c", label: "hysteresis (°C)", type: "number", step: 0.1, min: 0, max: 3 },
+  ],
+  sensor: [
+    { key: "offset_c", label: "offset (°C)", type: "number", step: 0.1, min: -5, max: 5 },
+    { key: "noise_c", label: "noise (°C)", type: "number", step: 0.01, min: 0, max: 2 },
+  ],
+};
+
+function field(list, key) { return (list || []).find((item) => item.id === key); }
+function localList(name) {
+  return { boilers: "boilers", circuits: "circuits", pumps: "pumps", mixers: "mixers", rooms: "rooms", radiators: "radiators", acs: "acs", sensors: "sensors" }[name];
+}
+
+function sceneEditorMarkup(scenario) {
+  const listOf = (name) => {
+    if (name === "radiators") return scenario.rooms.flatMap((room) => room.radiators || []);
+    if (name === "acs") return scenario.acs || [];
+    if (name === "sensors") return scenario.sensors || [];
+    if (name === "pumps") return scenario.pumps || [];
+    if (name === "mixers") return scenario.mixers || [];
+    return scenario[name] || [];
+  };
+  const input = (spec, name, id) => {
+    const item = field(listOf(name), id) || {};
+    const current = item[spec.key] ?? "";
+    const attrs = [`type="${spec.type}"`, `data-list="${name}"`, `data-id="${id}"`, `data-key="${spec.key}"`, `value="${current}"`];
+    if (spec.min !== undefined) attrs.push(`min="${spec.min}"`);
+    if (spec.max !== undefined) attrs.push(`max="${spec.max}"`);
+    if (spec.step !== undefined) attrs.push(`step="${spec.step}"`);
+    return `<label>${spec.label}<input ${attrs.join(" ")}></label>`;
+  };
+
+  const out = [];
+  out.push(`<h3>Scenario</h3><label>name<input type="text" data-scenario="name" value="${scenario.name}"></label>`);
+
+  out.push(`<h3>Boilers</h3>`);
+  for (const boiler of scenario.boilers) {
+    out.push(`<div class="muted tiny">${boiler.name}</div><div class="pair">${SPECS.boiler.map((spec) => input(spec, "boilers", boiler.id)).join("")}</div>`);
+  }
+
+  for (const circuit of scenario.circuits) {
+    out.push(`<h3>Circuit · ${circuit.name}</h3>`);
+    out.push(`<div class="pair">${SPECS.circuit.map((spec) => input(spec, "circuits", circuit.id)).join("")}</div>`);
+    if (circuit.pump) {
+      out.push(`<div class="pair">${SPECS.pump.map((spec) => input(spec, "pumps", circuit.pump)).join("")}</div>`);
+    }
+    if (circuit.mixer) {
+      out.push(`<div class="pair">${SPECS.mixer.map((spec) => input(spec, "mixers", circuit.mixer)).join("")}</div>`);
+    }
+  }
+
+  const levelName = (id) => (scenario.levels.find((level) => level.id === id) || {}).name || id;
+  const byLevel = new Map();
+  for (const room of scenario.rooms) {
+    if (!byLevel.has(room.level)) byLevel.set(room.level, []);
+    byLevel.get(room.level).push(room);
+  }
+  for (const [levelId, rooms] of byLevel) {
+    out.push(`<h3>${levelName(levelId)}</h3>`);
+    for (const room of rooms) {
+      out.push(`<div class="muted tiny">${room.name} · ${room.circuit}</div>`);
+      out.push(`<div class="pair">${SPECS.room.map((spec) => input(spec, "rooms", room.id)).join("")}</div>`);
+      for (const radiator of room.radiators) {
+        out.push(`<div class="pair">${SPECS.radiator.map((spec) => input(spec, "radiators", radiator.id)).join("")}</div>`);
+      }
+      for (const acId of room.acs) {
+        out.push(`<div class="pair">${SPECS.ac.map((spec) => input(spec, "acs", acId)).join("")}</div>`);
+      }
+      for (const sensorId of room.sensors) {
+        out.push(`<div class="pair">${SPECS.sensor.map((spec) => input(spec, "sensors", sensorId)).join("")}</div>`);
+      }
+    }
+  }
+  return out.join("");
+}
+
+function findById(list, id) {
+  if (!Array.isArray(list)) return null;
+  for (const item of list) {
+    if (item && item.id === id) return item;
+    for (const value of Object.values(item || {})) {
+      if (Array.isArray(value)) {
+        const found = findById(value, id);
+        if (found) return found;
+      }
+    }
+  }
+  return null;
+}
+
+function onEditorInput(event) {
+  const target = event.target;
+  if (target.dataset.scenario === "name") {
+    state.draft.name = target.value;
+  } else {
+    const name = target.dataset.list;
+    const key = target.dataset.key;
+    let list;
+    if (name === "boilers" || name === "circuits" || name === "rooms") list = state.draft[name];
+    else if (name === "radiators") list = state.draft.rooms.flatMap((room) => room.radiators || []);
+    else list = state.draft[name] || [];
+    const item = findById(list, target.dataset.id);
+    if (!item) return;
+    const spec = (SPECS[name] || []).find((entry) => entry.key === key);
+    item[key] = spec && spec.type === "number" ? Number(target.value) : target.value;
+  }
+  $("sceneDirty").textContent = "modified";
+  markDirty(target);
+}
+
+function markDirty(target) {
+  if (target && target.dataset) target.classList.add("dirty-input");
+}
+
+async function applyScene() {
+  if (!state.draft) return;
+  const draft = state.draft;
+  try {
+    await api(`/api/v1/scenarios/${encodeURIComponent(draft.id)}?apply=true`, { method: "PUT", body: draft });
+    state.scenario = null;
+    state.draft = null;
+    delete $("sceneName").dataset.drawn;
+    $("sceneDirty").textContent = "";
+    toast("Scene applied");
+    await refresh();
+    await refreshSceneViews(true);
+    openScene();
+  } catch (err) {
+    toast(err.message, true);
+  }
+}
+
+async function openScene() {
+  $("sceneOverlay").classList.add("open");
+  if (!state.scenario) {
+    const scenario = state.snapshot ? await loadScenarioDetail(state.snapshot.scenario.id) : null;
+    if (!scenario) return;
+  }
+  state.draft = JSON.parse(JSON.stringify(state.scenario));
+  $("sceneEditor").innerHTML = sceneEditorMarkup(state.draft) +
+    `<div class="apply-row"><button id="sceneApplyInline" class="primary">Apply &amp; reload</button>
+     <span class="muted tiny">Editing scenario parameters restarts the plant.</span></div>`;
+  $("sceneEditor").addEventListener("input", onEditorInput);
+  $("sceneApplyInline").onclick = applyScene;
+  $("sceneDirty").textContent = "";
+  $("sceneTitle").textContent = `${state.draft.name} — ${state.draft.rooms.length} rooms, ${state.draft.circuits.length} circuits`;
+  if (state.snapshot) {
+    const attached = window.Schematic.moveTo($("sceneCanvas"));
+    if (!attached) {
+      window.Schematic.render($("sceneMini"), state.draft, state.snapshot);
+      window.Schematic.moveTo($("sceneCanvas"));
+    }
+    window.Schematic.refresh(state.snapshot);
+  }
+}
+
+$("openScene").onclick = openScene;
+$("sceneClose").onclick = () => $("sceneOverlay").classList.remove("open");
+$("sceneApply").onclick = applyScene;
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape") $("sceneOverlay").classList.remove("open");
+});
+
 async function refresh() {
   try {
     const s = await api("/api/v1/state");
@@ -245,6 +549,8 @@ async function refresh() {
     $("togglePause").textContent = s.time.paused ? "Resume" : "Pause";
     $("mqttBadge").textContent = "mqtt " + (s.time.mode || "?");
     render(s);
+    refreshScene(s);
+    refreshSceneViews();
   } catch (err) {
     $("status").textContent = "offline";
     $("status").className = "badge bad";
@@ -397,7 +703,7 @@ $("applyOutdoor").onclick = async () => {
 };
 $("loadScenario").onclick = async () => {
   const id = $("scenarioSelect").value;
-  try { await api(`/api/v1/scenarios/${encodeURIComponent(id)}/load`, { method: "POST" }); toast("Loaded " + id); refresh(); refreshScenarios(); }
+  try { await api(`/api/v1/scenarios/${encodeURIComponent(id)}/load`, { method: "POST" }); state.scenario = null; state.draft = null; toast("Loaded " + id); await refresh(); await refreshScenarios(); }
   catch (err) { toast(err.message, true); }
 };
 $("refreshScenarios").onclick = refreshScenarios;

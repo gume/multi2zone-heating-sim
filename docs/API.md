@@ -67,7 +67,7 @@ POST /faults
 | GET | `/scenarios` | List stored scenarios and active ID |
 | POST | `/scenarios` | Create from template or full scenario |
 | GET | `/scenarios/{id}` | Read |
-| PUT | `/scenarios/{id}` | Replace |
+| PUT | `/scenarios/{id}` | Replace; `?apply=true` also loads it |
 | DELETE | `/scenarios/{id}` | Delete |
 | POST | `/scenarios/{id}/load` | Load and reset |
 | POST | `/scenarios/save-active` | Save live state as scenario |
@@ -102,3 +102,19 @@ HA must be stopped while its `.storage` is rewritten.
 | POST | `/test/assert` | Evaluate assertions |
 
 See [TEST_HOOKS.md](TEST_HOOKS.md).
+
+## Web UI
+
+`GET /` serves the simulator page. It draws the active scenario as an SVG
+schematic (`schematic.js` + `schematic.css`) with live values:
+
+- boiler: firing state, flow/return/setpoint,
+- circuits: pump, mixer position, header and trunk pipe colours,
+- rooms: temperature and heat input, radiator valves, AC state, sensor dots,
+- outdoor temperature.
+
+The same page has a parameter editor (boiler, pump, mixer, rooms, radiators,
+ACs, sensors). **Apply & reload** sends `PUT /scenarios/{id}?apply=true`.
+
+The page accepts `?token=<SIM_API_TOKEN>` in the URL in addition to the
+Connection panel.

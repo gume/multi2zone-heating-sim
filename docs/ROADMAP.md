@@ -12,13 +12,14 @@
 | Scenario store, templates, import/export, validation, save-active | Done |
 | Manifest, `/describe`, JSON schema, event log | Done |
 | Web UI | Done |
+| Scene schematic (SVG) with live values and parameter editor | Done |
 | REST/WS API | Done |
 | MQTT telemetry and discovery | Done, optional |
 | HA bridge custom integration | Done, initial version |
 | HeatpumpsN adapter | Done, initial version |
 | HA provisioner | Done, initial version |
 | HA dashboard and base config | Done |
-| Simulator tests | 22 passing (`make test`) |
+| Simulator tests | 25 passing (`make test`), including schematic layout |
 | HA profile capture/restore | Capture implemented; restore via host script |
 | Stack verification | 60 entities in HA 2026.11.0; writes, climate, faults, services, MQTT, snapshot verified |
 | Continuous integration | GitHub Actions: pytest, compose validation, Python compile |

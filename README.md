@@ -58,7 +58,8 @@ make demo                             # load demo-basic at 60x
 
 Then:
 
-- Simulator UI/API: <http://localhost:8088>
+- Simulator UI/API: <http://localhost:8088> — the **Scene** panel draws the
+  active scenario (boiler, circuits, radiators, ACs, rooms) with live values
 - Home Assistant: <http://localhost:8123>
 - MQTT: `localhost:1883`
 

@@ -69,27 +69,38 @@ services:
     networks:
       - m2z
 
+  heatpumpsn-mock:
+    build: ./adapters/heatpumpsn
+    container_name: m2z-heatpumpsn-mock
+    restart: unless-stopped
+    command: ["python", "mock_hpn.py", "--port", "8089"]
+    ports:
+      - "${HPN_MOCK_PORT:-8089}:8089"
+    networks:
+      - m2z
+
   heatpumpsn-adapter:
     build: ./adapters/heatpumpsn
     container_name: m2z-heatpumpsn-adapter
     restart: unless-stopped
     environment:
-      HPN_URL: ${HPN_SIL_URL:-http://192.168.1.50}
+      # hpn: real esp32dev_sim bench (set HPN_SIL_URL). mock: the local
+      # controller double in heatpumpsn-mock; it is the default.
+      HPN_MODE: ${HPN_MODE:-mock}
+      HPN_URL: ${HPN_URL:-http://heatpumpsn-mock:8089}
       SIM_URL: http://simulator:8088
       SIM_API_TOKEN: ${SIM_API_TOKEN:-change-me-sim-token}
       MQTT_URL: ${MQTT_URL:-mqtt://mosquitto:1883}
       MQTT_BASE: ${MQTT_BASE:-m2z}
-      HPN_BOILER_KEY: ${HPN_BOILER_KEY:-heater}
-      HPN_PUMPS: ${HPN_PUMPS:-pump_floor,pump_rad1,pump_rad2}
-      HPN_MIXER_MOTION: ${HPN_MIXER_MOTION:-mixerMotion}
-      HPN_MIXER_DIR: ${HPN_MIXER_DIR:-mixerDir}
       HPN_CIRCUIT_MAP: ${HPN_CIRCUIT_MAP:-}
-      HPN_DEMANDS: ${HPN_DEMANDS:-}
+      HPN_FLOOR_SETPOINT: ${HPN_FLOOR_SETPOINT:-35}
       TZ: ${TZ:-Europe/Budapest}
     depends_on:
       simulator:
         condition: service_healthy
       mosquitto:
+        condition: service_started
+      heatpumpsn-mock:
         condition: service_started
     networks:
       - m2z

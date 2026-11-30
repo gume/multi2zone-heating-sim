@@ -404,7 +404,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
 
     @app.put("/api/v1/scenarios/{scenario_id}", dependencies=[Depends(auth)])
-    async def put_scenario(request: Request, scenario_id: str, scenario: Scenario) -> dict[str, Any]:
+    async def put_scenario(
+        request: Request,
+        scenario_id: str,
+        scenario: Scenario,
+        apply: bool = False,
+    ) -> dict[str, Any]:
+        """Save a scenario. With ``?apply=true`` it is also loaded (plant reset)."""
         ctx = ctx_of(request)
         if scenario.id != scenario_id:
             raise HTTPException(status_code=400, detail="scenario id mismatch")
@@ -412,7 +418,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             ctx.store.save(scenario)
         except ScenarioError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
-        return {"id": scenario_id, "saved": True}
+        if apply:
+            ctx.load(scenario_id)
+        return {"id": scenario_id, "saved": True, "applied": apply}
 
     @app.delete("/api/v1/scenarios/{scenario_id}", dependencies=[Depends(auth)])
     async def delete_scenario(request: Request, scenario_id: str) -> dict[str, Any]:
@@ -578,6 +586,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/", include_in_schema=False)
     async def index() -> FileResponse:
         return FileResponse(WEB_DIR / "index.html")
+
+    @app.get("/schematic.js", include_in_schema=False)
+    async def schematic_js() -> FileResponse:
+        return FileResponse(WEB_DIR / "schematic.js", media_type="text/javascript")
+
+    @app.get("/schematic.css", include_in_schema=False)
+    async def schematic_css() -> FileResponse:
+        return FileResponse(WEB_DIR / "schematic.css", media_type="text/css")
 
     @app.websocket("/api/v1/ws")
     async def websocket(websocket: WebSocket) -> None:

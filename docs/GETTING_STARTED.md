@@ -91,7 +91,17 @@ If it fails, see [Troubleshooting](#9-troubleshooting).
 - **Rooms** shows room temperatures and current heat input.
 - **Time** controls scale, pause, step and advance.
 - **Scenario** lists stored scenarios; **Faults** injects device faults.
+- The **Scene** card draws the active scenario: boiler → circuits (pump,
+  mixer) → radiators and ACs → rooms. Pipe colours follow the live flow/return
+  temperatures, valves turn orange when open, pumps green when running.
+  **Open** expands the drawing and shows an editor for the plant parameters
+  (boiler power/setpoint, pump power/overrun, mixer travel, room volume/UA/
+  capacity, radiator power, AC power/offset, sensor offset/noise).
+  **Apply & reload** saves the scenario and restarts the plant with the new
+  values.
 - A **live view** refreshes every 2 seconds; physics keeps running in the background.
+- The page accepts `?token=<SIM_API_TOKEN>` (or the **Connection** panel) so it
+  can be opened directly.
 
 ### Home Assistant
 
@@ -186,6 +196,16 @@ valves, ACs, sensors, couplings and faults.
   ```
 
 Schema and validation rules: [SCENARIOS.md](SCENARIOS.md).
+
+Saving and activating in one step (used by the scene editor):
+
+```bash
+curl -X PUT -H "Authorization: Bearer $SIM_API_TOKEN" \
+  -H 'Content-Type: application/json' --data-binary @my-house.json \
+  "http://localhost:8088/api/v1/scenarios/my-house?apply=true"
+```
+
+(`PUT` expects the scenario as JSON; use `scenarios/import` for YAML files.)
 
 ## 8. Time
 

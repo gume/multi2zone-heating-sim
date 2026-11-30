@@ -93,3 +93,19 @@ v1 supports passive cooling only:
 - no active chiller.
 
 Active AC/heat-pump cooling is reserved behind the `cooling_source` interface.
+## Scene view
+
+The simulator page draws the active scenario as a schematic:
+
+- one box per room, grouped by level, one column per circuit;
+- the boiler on the left with firing state, flow, return and setpoint;
+- a supply/return trunk pair per circuit, header pipes coloured by live
+  temperature, pump state and mixer position;
+- radiators with their 2-state valves on the room floor line;
+- ACs inside the room with mode, heating state and target;
+- wireless temperature sensors as dots (red on fault, hollow when offline);
+- dashed couplings between rooms and the outdoor temperature.
+
+The drawing is rebuilt only when the topology changes; values and colours
+update on every poll. Radiator valve colours mean actual valve state, not the
+command. All colours come from `schematic.css`.
