@@ -33,10 +33,27 @@ VTherm (optional, HA)
 
 ## Quick start
 
+Prerequisites: Docker with Compose v2, and ports 8088, 8123 and 1883 free
+(or set `SIM_PORT`, `HA_PORT`, `MQTT_PORT` in `.env`).
+
 ```bash
+git clone git@github.com:gume/multi2zone-heating-sim.git
+cd multi2zone-heating-sim
+
 cp .env.example .env
-# edit SIM_API_TOKEN, HA_ADMIN_USER, HA_ADMIN_PASSWORD, HPN_SIL_URL
+# edit .env: at minimum SIM_API_TOKEN, HA_ADMIN_PASSWORD.
+# HPN_SIL_URL can stay unreachable for the first run.
+
 docker compose up -d --build
+```
+
+The first start takes a few minutes: the images are downloaded, Home Assistant
+is onboarded, a token is created and the bridge is configured automatically.
+
+```bash
+docker compose ps                     # wait until homeassistant is "Up"
+docker compose logs provisioner       # expect "provisioning finished"
+make demo                             # load demo-basic at 60x
 ```
 
 Then:
@@ -55,8 +72,8 @@ curl -H "Authorization: Bearer $SIM_API_TOKEN" \
 
 ## Demo scenario
 
-The default scenario is `demo-basic`: one boiler, three circuits (two managed,
-one external), five rooms, radiators and one AC. Load it from the UI or:
+The default scenario is `demo-basic`: one boiler, two circuits, five rooms,
+radiator valves and two ACs. Load it from the UI or:
 
 ```bash
 curl -X POST -H "Authorization: Bearer $SIM_API_TOKEN" \
@@ -74,6 +91,7 @@ curl -X POST -H "Authorization: Bearer $SIM_API_TOKEN" \
 
 ## Documentation
 
+- [Getting started](docs/GETTING_STARTED.md) — step-by-step first run
 - [Architecture](docs/ARCHITECTURE.md)
 - [Features and device model](docs/FEATURES.md)
 - [API](docs/API.md)
