@@ -1,17 +1,19 @@
 /*
- * Scene schematic: an inline SVG drawing of the active scenario.
+ * Scene diagram: a pipe-and-label schematic of the active scenario.
  *
- * Layout: outdoor box and boiler on the left, one column per circuit with its
- * pump (and optional mixer), rooms drawn as boxes per floor, radiators with
- * their valves on the room floor line, ACs inside the room, wireless sensors
- * as dots, couplings as dashed room-to-room links.
+ * Style follows classic central-heating diagrams: a plant block at the bottom,
+ * red supply and blue return lines, a riser per circuit with a pump and a zone
+ * valve, TRVs next to radiators, yellow device tags and dashed thermostat
+ * links. Live values sit in tags next to each device.
  *
- * All colours live in schematic.css. Colours that depend on live values (pipes,
- * room text) are applied through classes, never inline styles, so the rules in
- * the stylesheet always win.
+ * Vertical bands (per level column):
+ *   0            level strip with room thermostat tags
+ *   TERMO_BAND   circuit risers: pump + zone valve, one row per circuit
+ *   rooms        one box per room, stacked
+ *   PLANT        boiler, manifold, outdoor block
  *
- * The drawing is rebuilt only when the topology changes; on every state update
- * only classes and value texts are touched.
+ * The drawing is rebuilt only when the topology changes; values and colours
+ * update on every poll.
  */
 
 (function () {
@@ -19,20 +21,21 @@
 
   const NS = "http://www.w3.org/2000/svg";
 
-  // Layout constants (user units == px inside the SVG viewBox).
   const PAD = 16;
-  const BOILER_W = 168;
-  const BOILER_H = 64;
-  const TRUNK_OFFSET = 48;
-  const TRUNK_LEAD = 26;
-  const COL_W = 236;
-  const COL_GAP = 28;
-  const ROOM_H = 138;
-  const PAIR_W = 160;
-  const PAIR_H = 126;
-  const PANE_GAP = 20;
-  const ROOM_TOP = 150;
-  const LEVEL_GAP = 52;
+  const COL_W = 360;
+  const COL_GAP = 24;
+  const STRIP_H = 34;
+  const RISER_ROW_H = 74;
+  const RISER_TOP = PAD + STRIP_H + 16;
+  const ROOMS_TOP_GAP = 18;
+  const ROOM_H = 132;
+  const ROOM_GAP = 18;
+  const PLANT_GAP = 40;
+  const PLANT_H = 150;
+
+  // Trunk x positions inside a column (fractions of the column width).
+  const SUPPLY_X = 0.40;
+  const RETURN_X = 0.60;
 
   const state = {
     signature: "",
@@ -58,476 +61,24 @@
     return node;
   }
 
+  function group(parent, cls, transform) {
+    const attrs = { class: cls };
+    if (transform) attrs.transform = transform;
+    return el("g", attrs, parent);
+  }
+
+  function slugOf(id) {
+    return String(id).split(".").pop();
+  }
+
+  function shortestLabel(name, max) {
+    if (!name) return "";
+    return name.length <= max ? name : name.slice(0, max - 1) + "…";
+  }
+
   // ------------------------------------------------------------------ layout
 
-  function assignPanes(scene) {
-    // Every circuit column holds several rooms per floor. Pairs share one
-    // pane side by side (the return drop runs in the room gap); lone rooms get
-    // a full-width pane with the drop inside the room.
-    const byLevel = new Map();
-    for (const room of scene.rooms) {
-      if (!byLevel.has(room.level)) byLevel.set(room.level, []);
-      byLevel.get(room.level).push(room);
-    }
-    for (const rooms of byLevel.values()) {
-      const byCircuit = new Map();
-      for (const room of rooms) {
-        if (!byCircuit.has(room.circuit)) byCircuit.set(room.circuit, []);
-        byCircuit.get(room.circuit).push(room);
-      }
-      for (const group of byCircuit.values()) {
-        for (let i = 0; i < group.length; i += 2) {
-          if (i + 1 < group.length) {
-            group[i].pane = { kind: "pair", end: "left" };
-            group[i + 1].pane = { kind: "pair", end: "right" };
-          } else {
-            group[i].pane = { kind: "single" };
-          }
-        }
-      }
-    }
-  }
-
-  function buildLayout(scene) {
-    if (!scene.rooms.every((room) => room.pane)) assignPanes(scene);
-
-    // Boiler(s), stacked, each with its own trunk columns.
-    const trunkIndex = new Map();
-    const trunkCount = new Map(scene.boilers.map((b) => [b.id, 0]));
-    for (const circuit of scene.circuits) {
-      trunkIndex.set(circuit.id, trunkCount.get(circuit.boiler) || 0);
-      trunkCount.set(circuit.boiler, (trunkCount.get(circuit.boiler) || 0) + 1);
-    }
-
-    // Boilers sit on one header row at the top of the drawing.
-    let widestTop = PAD;
-    scene.boilers.forEach((boiler, index) => {
-      const columns = trunkCount.get(boiler.id) || 0;
-      boiler.left = PAD + index * (BOILER_W + 26);
-      boiler.top = PAD;
-      boiler.w = BOILER_W;
-      boiler.h = BOILER_H;
-      const right = boiler.left + BOILER_W + TRUNK_LEAD + Math.max(1, columns) * TRUNK_OFFSET;
-      widestTop = Math.max(widestTop, right);
-    });
-
-    // One trunk pair per circuit, to the right of its boiler (or under it once
-    // the boiler row is full).
-    for (const circuit of scene.circuits) {
-      const boiler = scene.boilers.find((b) => b.id === circuit.boiler);
-      const index = trunkIndex.get(circuit.id) || 0;
-      const base = (boiler ? boiler.left : PAD) + BOILER_W + TRUNK_LEAD;
-      circuit.trunkX = base + (index % 2) * TRUNK_OFFSET;
-      circuit.trunkReturnX = circuit.trunkX + 16;
-      circuit.trunkOffset = base;
-    }
-
-    const trunkBottom = ROOM_TOP + 58;
-    const columnsStart = Math.max(widestTop, PAD + BOILER_W + TRUNK_LEAD + TRUNK_OFFSET) + 10;
-    const circuitX = new Map(
-      scene.circuits.map((c, index) => [c.id, columnsStart + index * (COL_W + COL_GAP)]),
-    );
-
-    // Rooms per floor, laid out as panes inside each circuit column.
-    const levels = new Map();
-    for (const room of scene.rooms) {
-      if (!levels.has(room.level)) {
-        levels.set(room.level, { id: room.level, name: scene.levelNames[room.level] || room.level, rooms: [] });
-      }
-      levels.get(room.level).rooms.push(room);
-    }
-    const orderedLevels = [...levels.values()];
-
-    let y = ROOM_TOP;
-    for (const level of orderedLevels) {
-      const rooms = level.rooms;
-      const nextY = new Map();
-      for (const room of rooms) {
-        const columnLeft = circuitX.get(room.circuit) ?? PAD;
-        const base = nextY.get(room.circuit) ?? y;
-        const height = room.pane.kind === "pair" ? PAIR_H : ROOM_H;
-        room.x = room.pane.end === "right" ? columnLeft + COL_W - PAIR_W : columnLeft;
-        room.y = base;
-        room.w = room.pane.kind === "pair" ? PAIR_W : COL_W;
-        room.h = height;
-        const circuit = scene.circuits.find((c) => c.id === room.circuit);
-        room.supply = circuit ? circuit.trunkX : columnLeft;
-        room.return = circuit ? circuit.trunkReturnX : columnLeft + 16;
-        nextY.set(room.circuit, base + height + PANE_GAP);
-      }
-      const bottom = rooms.length ? Math.max(...rooms.map((r) => r.y + r.h)) : y;
-      level.top = y;
-      level.bottom = bottom;
-      y = bottom + LEVEL_GAP;
-    }
-
-    let maxRight = widestTop;
-    for (const room of scene.rooms) maxRight = Math.max(maxRight, room.x + room.w);
-    for (const circuit of scene.circuits) {
-      maxRight = Math.max(maxRight, (circuitX.get(circuit.id) || 0) + COL_W);
-    }
-    return {
-      circuitX,
-      levels: orderedLevels,
-
-      trunkBottom,
-      width: maxRight + PAD,
-      height: Math.max(y, trunkBottom + 30) + PAD,
-    };
-  }
-
-  function sceneSignature(scene) {
-    // Layout-only fields: editing a scalar must not rebuild the drawing, but
-    // devices, topology and levels must. Panes are recomputed per layout, so
-    // they are deliberately not part of the signature.
-    return JSON.stringify([
-      scene.scenario.id,
-      scene.circuits.map((c) => [c.id, c.pump, c.mixer, c.boiler]),
-      scene.boilers.map((b) => b.id),
-      scene.levels,
-      scene.circuitMixers,
-      scene.rooms.map((r) => [
-        r.id,
-        r.circuit,
-        r.level,
-        r.radiators.map((x) => x.valve),
-        r.acs,
-        r.sensors,
-        r.couplings.map((c) => c.room),
-      ]),
-    ]);
-  }
-
-  // ---------------------------------------------------------------- drawing
-
-  function drawSvg(scene) {
-    const layout = buildLayout(scene);
-    const svg = el("svg", {
-      viewBox: `0 0 ${layout.width} ${layout.height}`,
-      class: "sch-svg",
-      role: "img",
-      "aria-label": "Heating scene schematic",
-    });
-    const nodes = {};
-
-    // Each boiler feeds a horizontal collector at header height, and every
-    // circuit column drops from it.
-    const headerY = ROOM_TOP - 62 - 20;
-    for (const boiler of scene.boilers) {
-      const g = el("g", { class: "sch-trunk" }, svg);
-      const mains = scene.circuits.filter((c) => c.boiler === boiler.id);
-      if (!mains.length) continue;
-      const first = mains[0].trunkX;
-      const last = mains[mains.length - 1].trunkX;
-      el("path", { d: `M ${boiler.left + 34} ${boiler.top + boiler.h} V ${headerY} H ${first}`, class: "sch-pipe" }, g);
-      el("path", { d: `M ${last} ${headerY} H ${boiler.left + 52} V ${boiler.top + boiler.h}`, class: "sch-pipe" }, g);
-      for (const circuit of mains) {
-        nodes[`trunkSupply:${circuit.id}`] = el(
-          "path",
-          { d: `M ${circuit.trunkX} ${headerY} V ${layout.trunkBottom}`, class: "sch-pipe" },
-          g,
-        );
-        nodes[`trunkReturn:${circuit.id}`] = el(
-          "path",
-          { d: `M ${circuit.trunkReturnX} ${layout.trunkBottom} V ${headerY}`, class: "sch-pipe" },
-          g,
-        );
-      }
-    }
-
-    // Boilers.
-    for (const boiler of scene.boilers) {
-      const g = el("g", { class: "sch-boiler", "data-id": boiler.id }, svg);
-      const body = el(
-        "rect",
-        { x: boiler.left, y: boiler.top, width: boiler.w, height: boiler.h, rx: 10, class: "sch-boiler-body" },
-        g,
-      );
-      nodes[boiler.id] = { kind: "boiler", body };
-      text(g, boiler.left + 10, boiler.top + 18, boiler.name, "sch-label");
-      nodes[boiler.id].title = text(g, boiler.left + 10, boiler.top + 36, "", "sch-value");
-      nodes[boiler.id].sub = text(g, boiler.left + 10, boiler.top + 52, "", "sch-sub");
-    }
-
-    // Weather box above the first circuit column.
-    if (scene.circuits.length) {
-      const lastBoilerLeft = scene.boilers.length ? Math.max(...scene.boilers.map((b) => b.left)) : PAD;
-      const firstX = lastBoilerLeft + BOILER_W + 30;
-      const weather = el("g", {}, svg);
-      el("rect", { x: firstX, y: PAD, width: COL_W, height: 34, rx: 8, class: "sch-weather-box" }, weather);
-      nodes.weather = text(weather, firstX + 10, PAD + 22, "", "sch-value");
-    }
-
-    // Circuit headers.
-    for (const circuit of scene.circuits) {
-      const x = layout.circuitX.get(circuit.id) || PAD;
-      const g = el("g", { class: "sch-circuit", "data-id": circuit.id }, svg);
-      const pumpX = x + 22;
-      const pumpY = ROOM_TOP - 62;
-      nodes[`circuitHeaderSupply:${circuit.id}`] = null;
-
-      nodes[`headerSupply:${circuit.id}`] = el(
-        "path",
-        { d: `M ${circuit.trunkX} ${pumpY} H ${pumpX - 11}`, class: "sch-pipe" },
-        g,
-      );
-      // Supply stub to the pump, then a warm return run back to the return trunk.
-      el("path", { d: `M ${pumpX + 11} ${pumpY} H ${x + 126}`, class: "sch-pipe" }, g);
-
-      const pump = el("g", { class: "sch-pumpgroup", transform: `translate(${pumpX} ${pumpY})` }, g);
-      nodes[`pump:${circuit.id}`] = el("circle", { cx: 0, cy: 0, r: 11, class: "sch-pump" }, pump);
-      const motor = el("g", { class: "sch-pump-motor" }, pump);
-      el("circle", { cx: 14, cy: -11, r: 6, class: "sch-pump-motor-dot" }, motor);
-      nodes[`pumpMotor:${circuit.id}`] = motor;
-      if (circuit.pump) {
-        text(g, pumpX, pumpY + 26, circuit.pump.replace(/^pump\./, ""), "sch-sub", "middle");
-      }
-
-      if (circuit.mixer) {
-        const mx = x + COL_W - 34;
-        const mixer = el("g", { class: "sch-mixergroup", transform: `translate(${mx} ${pumpY})` }, g);
-        nodes[`mixer:${circuit.id}`] = el(
-          "rect",
-          { x: -15, y: -9, width: 30, height: 18, rx: 4, class: "sch-mixer" },
-          mixer,
-        );
-        el("circle", { cx: 0, cy: -16, r: 5, class: "sch-mixer-knob" }, mixer);
-        nodes[`mixerText:${circuit.id}`] = text(mixer, 0, 38, "", "sch-sub", "middle");
-        el("path", { d: `M ${x + 150} ${pumpY} H ${mx - 15}`, class: "sch-pipe" }, g);
-      }
-    }
-
-    // Floor labels.
-    for (const level of layout.levels) {
-      if (!level.rooms.length) continue;
-      text(el("g", {}, svg), PAD, level.top - 10, level.name, "sch-level-title");
-    }
-
-    // Rooms.
-    for (const room of scene.rooms) drawRoom(svg, room, nodes);
-
-    // Room supply/return drops into the trunks.
-    for (const room of scene.rooms) {
-      const drop = el(
-        "path",
-        {
-          d: `M ${room.supply} ${room.y + room.h - 8} V ${layout.trunkBottom} M ${room.return} ${layout.trunkBottom} V ${room.y + room.h - 8}`,
-          class: "sch-pipe sch-drop",
-        },
-        svg,
-      );
-      nodes[`drop:${room.id}`] = drop;
-    }
-
-    // Couplings.
-    const couplings = el("g", {}, svg);
-    for (const room of scene.rooms) {
-      for (const coupling of room.couplings) {
-        const other = scene.rooms.find((r) => r.id === coupling.room);
-        if (!other) continue;
-        nodes[`coupling:${room.id}|${other.id}`] = el(
-          "line",
-          {
-            x1: room.x + room.w / 2,
-            y1: room.y + room.h / 2,
-            x2: other.x + other.w / 2,
-            y2: other.y + other.h / 2,
-            class: "sch-coupling",
-          },
-          couplings,
-        );
-      }
-    }
-
-    return { svg, nodes, signature: sceneSignature(scene) };
-  }
-
-  function drawRoom(svg, room, nodes) {
-    const g = el("g", { class: "sch-room", "data-id": room.id }, svg);
-    const box = el("rect", { x: room.x, y: room.y, width: room.w, height: room.h, rx: 10, class: "sch-room-box" }, g);
-    const name = text(g, room.x + 10, room.y + 18, room.name, "sch-room-name");
-    if (room.name.length > 18) name.setAttribute("textLength", String(room.w - 20));
-    const meta = text(g, room.x + room.w - 10, room.y + 18, "", "sch-sub", "end");
-    const temp = text(g, room.x + 10, room.y + 44, "", "sch-room-temp");
-    const gain = text(g, room.x + room.w - 10, room.y + 44, "", "sch-sub", "end");
-
-    // Radiators on the bottom edge, each followed by its valve.
-    let rx = room.x + 14;
-    for (const radiator of room.radiators) {
-      el("rect", { x: rx, y: room.y + room.h - 34, width: 46, height: 14, rx: 2, class: "sch-radiator" }, g);
-      const fins = el("g", { class: "sch-radiator-fins" }, g);
-      for (let i = 1; i < 5; i += 1) {
-        el("line", { x1: rx + i * 9, y1: room.y + room.h - 32, x2: rx + i * 9, y2: room.y + room.h - 22 }, fins);
-      }
-      nodes[radiator.valve] = {
-        kind: "valve",
-        shape: el("circle", { cx: rx + 54, cy: room.y + room.h - 27, r: 6, class: "sch-valve" }, g),
-      };
-      rx += 76;
-    }
-
-    // ACs on the right side.
-    let ay = room.y + 62;
-    for (const acId of room.acs) {
-      const ag = el("g", {}, g);
-      const body = el(
-        "rect",
-        { x: room.x + room.w - 104, y: ay, width: 88, height: 28, rx: 6, class: "sch-ac" },
-        ag,
-      );
-      el(
-        "line",
-        { x1: room.x + room.w - 98, y1: ay + 22, x2: room.x + room.w - 24, y2: ay + 22, class: "sch-ac-louver" },
-        ag,
-      );
-      nodes[acId] = {
-        kind: "ac",
-        shape: body,
-        text: text(ag, room.x + room.w - 96, ay + 15, "", "sch-sub"),
-      };
-      ay += 36;
-    }
-
-    // Wireless sensors: dots along the bottom right.
-    const sensorNodes = room.sensors.map((sensorId, index) => ({
-      id: sensorId,
-      shape: el(
-        "circle",
-        { cx: room.x + room.w - 18 - index * 14, cy: room.y + room.h - 27, r: 4, class: "sch-sensor" },
-        g,
-      ),
-    }));
-
-    nodes[room.id] = { kind: "room", box, temp, gain, meta, sensors: sensorNodes };
-  }
-
-  // ------------------------------------------------------------- live update
-
-  function heatBand(temp) {
-    if (temp === null || temp === undefined) return "idle";
-    if (temp < 30) return "cold";
-    if (temp < 45) return "warm1";
-    if (temp < 58) return "warm2";
-    return "hot";
-  }
-
-  const PIPE_CLASSES = ["pipe-cold", "pipe-warm1", "pipe-warm2", "pipe-hot", "pipe-idle"];
-
-  function setPipe(node, temp, active) {
-    if (!node) return;
-    const wanted = active ? heatBand(temp) : "idle";
-    const cls = active ? `pipe-${wanted}` : "pipe-idle";
-    for (const name of PIPE_CLASSES) node.classList.remove(name);
-    node.classList.add(cls);
-  }
-
-  function setText(node, value) {
-    if (node && node.textContent !== value) node.textContent = value;
-  }
-
-  function update(snapshot) {
-    const nodes = state.nodes;
-    const scene = state.scene;
-    const boilers = snapshot.boilers || {};
-    const circuits = snapshot.circuits || {};
-    const rooms = snapshot.rooms || {};
-    const pumps = snapshot.pumps || {};
-    const mixers = snapshot.mixers || {};
-
-    for (const [id, boiler] of Object.entries(boilers)) {
-      const node = nodes[id];
-      if (!node) continue;
-      setText(node.title, `${boiler.firing ? "FIRING" : "idle"}  ${boiler.flow_temperature} °C`);
-      setText(node.sub, `sp ${boiler.setpoint} °C · ret ${boiler.return_temperature} °C`);
-      node.title.classList.toggle("hot", !!boiler.firing);
-      node.body.classList.toggle("firing", !!boiler.firing);
-      node.body.classList.toggle("fault", !!boiler.fault);
-      node.body.classList.toggle("disabled", !boiler.enabled);
-    }
-
-    if (nodes.weather) setText(nodes.weather, `Outdoor ${snapshot.outdoor?.temperature ?? "?"} °C`);
-
-    for (const circuit of scene.circuits) {
-      const live = circuits[circuit.id] || {};
-      const on = !!live.pump_on;
-      nodes[`pump:${circuit.id}`].classList.toggle("on", on);
-      nodes[`pumpMotor:${circuit.id}`].classList.toggle("on", on);
-      if (nodes[`headerSupply:${circuit.id}`]) {
-        if (!on) nodes[`headerSupply:${circuit.id}`].removeAttribute("class"), nodes[`headerSupply:${circuit.id}`].setAttribute("class", "sch-pipe");
-        setPipe(nodes[`headerSupply:${circuit.id}`], live.flow_temperature, on);
-      }
-      setPipe(nodes[`trunkSupply:${circuit.id}`], live.flow_temperature, on);
-      setPipe(nodes[`trunkReturn:${circuit.id}`], live.return_temperature, on);
-
-      const mixer = nodes[`mixer:${circuit.id}`];
-      const mixerPos = scene.circuitMixers ? scene.circuitMixers[circuit.id] : null;
-      const livePos = live.mixer_position !== null && live.mixer_position !== undefined
-        ? live.mixer_position
-        : mixerPos;
-      if (mixer && livePos !== null && livePos !== undefined) {
-        const pos = Math.round(livePos);
-        mixer.classList.toggle("open", pos > 50);
-        mixer.setAttribute("data-pos", `${pos}%`);
-        setText(nodes[`mixerText:${circuit.id}`], `${pos}%`);
-      }
-    }
-
-    for (const [id, pump] of Object.entries(pumps)) {
-      const node = nodes[`pump:${id}`];
-      if (node) node.classList.toggle("fault", !!pump.fault);
-    }
-    for (const [id, mixer] of Object.entries(mixers)) {
-      const node = nodes[`mixer:${id}`];
-      if (node) node.classList.toggle("fault", !!mixer.fault);
-    }
-
-    for (const room of scene.rooms) {
-      const node = nodes[room.id];
-      const live = rooms[room.id];
-      const circuitLive = circuits[room.circuit] || {};
-      // Room drops follow their circuit.
-      const on = !!circuitLive.pump_on;
-      for (const pipe of [nodes[`drop:${room.id}`]]) {
-        setPipe(pipe, circuitLive.flow_temperature, on);
-      }
-      if (!live) continue;
-      setText(node.temp, `${live.temperature.toFixed(2)} °C`);
-      setText(node.gain, `${live.heat_input_kw.toFixed(2)} kW`);
-      node.temp.classList.toggle("cold", live.temperature < 19);
-      node.temp.classList.toggle("normal", live.temperature >= 19 && live.temperature < 21.5);
-      node.temp.classList.toggle("warm", live.temperature >= 21.5);
-      node.gain.classList.toggle("active", live.heat_input_kw > 0.05);
-      for (const sensor of node.sensors) {
-        const reading = (snapshot.sensors || {})[sensor.id];
-        if (!reading) continue;
-        sensor.shape.classList.toggle("fault", !!reading.fault);
-        sensor.shape.classList.toggle("offline", !reading.available);
-      }
-    }
-
-    for (const [id, valve] of Object.entries(snapshot.radiator_valves || {})) {
-      const node = nodes[id];
-      if (!node) continue;
-      node.shape.classList.toggle("open", !!valve.on);
-      node.shape.classList.toggle("fault", !!valve.fault);
-    }
-
-    for (const [id, ac] of Object.entries(snapshot.acs || {})) {
-      const node = nodes[id];
-      if (!node) continue;
-      const running = ac.mode !== "off" && !ac.fault;
-      node.shape.classList.toggle("on", running);
-      node.shape.classList.toggle("heating", !!ac.heating);
-      node.shape.classList.toggle("fault", !!ac.fault);
-      setText(node.text, `${running ? (ac.heating ? "HEAT" : "idle") : "off"} ${ac.target} °C`);
-    }
-  }
-
-  // -------------------------------------------------------------- public API
-
   function buildScene(scenario) {
-    // Layout only depends on topology; keep the parsed scenario on the object
-    // (not part of the signature) for callers that need other fields.
     const levelNames = {};
     for (const level of scenario.levels || []) levelNames[level.id] = level.name;
     return {
@@ -563,6 +114,487 @@
     };
   }
 
+  function buildLayout(scene) {
+    const levelIndex = new Map(scene.levels.map((id, index) => [id, index]));
+    const circuitIndex = new Map(scene.circuits.map((c, index) => [c.id, index]));
+
+    const byLevel = new Map();
+    for (const levelId of scene.levels) byLevel.set(levelId, []);
+    for (const room of scene.rooms) {
+      if (!byLevel.has(room.level)) byLevel.set(room.level, []);
+      byLevel.get(room.level).push(room);
+    }
+    for (const rooms of byLevel.values()) {
+      rooms.sort((a, b) => (circuitIndex.get(a.circuit) ?? 0) - (circuitIndex.get(b.circuit) ?? 0));
+    }
+
+    // Riser rows per column: one per circuit that has rooms on that level.
+    const circuitsByLevel = new Map();
+    for (const levelId of scene.levels) circuitsByLevel.set(levelId, []);
+    for (const circuit of scene.circuits) {
+      const room = scene.rooms.find((r) => r.circuit === circuit.id);
+      const levelId = room ? room.level : scene.levels[0];
+      if (!circuitsByLevel.has(levelId)) circuitsByLevel.set(levelId, []);
+      circuitsByLevel.get(levelId).push(circuit);
+      circuit.levelId = levelId;
+    }
+
+    let maxRisers = 1;
+    for (const list of circuitsByLevel.values()) maxRisers = Math.max(maxRisers, list.length);
+    const riserBlock = maxRisers * RISER_ROW_H;
+    const roomsTop = RISER_TOP + riserBlock + ROOMS_TOP_GAP;
+
+    let maxRooms = 1;
+    const columns = new Map();
+    scene.levels.forEach((levelId, column) => {
+      const x = PAD + column * (COL_W + COL_GAP);
+      const supplyX = x + COL_W * SUPPLY_X;
+      const returnX = x + COL_W * RETURN_X;
+      columns.set(levelId, { column, x, supplyX, returnX });
+      maxRooms = Math.max(maxRooms, (byLevel.get(levelId) || []).length);
+    });
+
+    // Rooms: stacked from roomsTop, each column vertically centred against the tallest.
+    const tallest = roomsTop + maxRooms * ROOM_H + (maxRooms - 1) * ROOM_GAP;
+    for (const [levelId, rooms] of byLevel) {
+      const column = columns.get(levelId);
+      const blockH = rooms.length * ROOM_H + Math.max(0, rooms.length - 1) * ROOM_GAP;
+      const startY = roomsTop + (tallest - roomsTop - blockH) / 2;
+      rooms.forEach((room, index) => {
+        room.x = column.x + 4;
+        room.w = COL_W - 8;
+        room.y = startY + index * (ROOM_H + ROOM_GAP);
+        room.h = ROOM_H;
+        room.level2 = levelId;
+      });
+    }
+
+    const plantTop = tallest + PLANT_GAP;
+    const height = plantTop + PLANT_H + PAD;
+    const width = PAD * 2 + scene.levels.length * (COL_W + COL_GAP) - COL_GAP;
+
+    return {
+      levelIndex,
+      circuitIndex,
+      byLevel,
+      circuitsByLevel,
+      columns,
+      riserBlock,
+      roomsTop,
+      plantTop,
+      width: Math.max(width, 660),
+      height,
+    };
+  }
+
+  function sceneSignature(scene) {
+    return JSON.stringify([
+      scene.scenario.id,
+      scene.levels,
+      scene.boilers.map((b) => b.id),
+      scene.circuits.map((c) => [c.id, c.pump, c.mixer, c.boiler]),
+      scene.rooms.map((r) => [r.id, r.level, r.circuit, r.radiators.map((x) => x.valve), r.acs, r.sensors]),
+    ]);
+  }
+
+  // ---------------------------------------------------------------- drawing
+
+  function drawSvg(scene) {
+    const layout = buildLayout(scene);
+    const svg = el("svg", {
+      viewBox: `0 0 ${layout.width} ${layout.height}`,
+      class: "sch-svg",
+      role: "img",
+      "aria-label": "Heating scene diagram",
+    });
+    const nodes = {};
+
+    const drawLevel = (levelId, column) => {
+      const { x, supplyX, returnX } = column;
+      const risers = layout.circuitsByLevel.get(levelId) || [];
+      const riserGroup = group(svg, "sch-risers");
+
+      // Trunk from the riser block down to the plant manifold.
+      nodes[`trunkSupply:${levelId}`] = el(
+        "path",
+        { d: `M ${supplyX} ${RISER_TOP} V ${layout.plantTop + 40}`, class: "sch-pipe sch-pipe-supply" },
+        riserGroup,
+      );
+      nodes[`trunkReturn:${levelId}`] = el(
+        "path",
+        { d: `M ${returnX} ${layout.plantTop + 54} V ${RISER_TOP}`, class: "sch-pipe sch-pipe-return" },
+        riserGroup,
+      );
+
+      risers.forEach((circuit, index) => {
+        const y = RISER_TOP + index * RISER_ROW_H + 30;
+        const pumpX = x + 46;
+        const valveX = x + 150;
+        circuit.riserY = y;
+        nodes[`pump:${circuit.id}`] = el(
+          "circle",
+          { cx: pumpX, cy: y, r: 10, class: "sch-pump" },
+          riserGroup,
+        );
+        el("circle", { cx: pumpX, cy: y - 9, r: 4, class: "sch-pump-cap" }, riserGroup);
+        nodes[`pumpTag:${circuit.id}`] = el(
+          "rect",
+          { x: pumpX - 34, y: y + 16, width: 68, height: 13, rx: 2, class: "sch-tag sch-tag-device" },
+          riserGroup,
+        );
+        nodes[`pumpTagLabel:${circuit.id}`] = text(
+          riserGroup,
+          pumpX,
+          y + 25.5,
+          shortestLabel(circuit.pump ? slugOf(circuit.pump) : "pump", 15),
+          "sch-tag-label",
+          "middle",
+        );
+        const valve = group(riserGroup, "sch-valve-group", `translate(${valveX} ${y})`);
+        el("circle", { cx: 0, cy: -14, r: 5, class: "sch-zone-valve-head" }, valve);
+        nodes[`zoneValve:${circuit.id}`] = el(
+          "rect",
+          { x: -17, y: -9, width: 34, height: 18, rx: 3, class: "sch-zone-valve" },
+          valve,
+        );
+        nodes[`zoneValveTag:${circuit.id}`] = el(
+          "rect",
+          { x: -34, y: 16, width: 68, height: 13, rx: 2, class: "sch-tag sch-tag-device" },
+          valve,
+        );
+        text(valve, 0, 25.5, "Zone valve", "sch-tag-label", "middle");
+        nodes[`circuitValveState:${circuit.id}`] = text(valve, 42, 27, "", "sch-tag-value", "start");
+
+        // The supply line runs through the pump and the zone valve.
+        nodes[`riserIn:${circuit.id}`] = el(
+          "path",
+          { d: `M ${supplyX} ${y} H ${pumpX - 10}`, class: "sch-pipe" },
+          riserGroup,
+        );
+        nodes[`riserOut:${circuit.id}`] = el(
+          "path",
+          { d: `M ${pumpX + 10} ${y} H ${valveX + 17}`, class: "sch-pipe" },
+          riserGroup,
+        );
+        // The supply continues into the room column after the zone valve.
+        el(
+          "path",
+          { d: `M ${valveX + 17} ${y} H ${supplyX}`, class: "sch-pipe sch-pipe-supply" },
+          riserGroup,
+        );
+      });
+
+    };
+
+    scene.levels.forEach((levelId) => drawLevel(levelId, layout.columns.get(levelId)));
+
+
+    // ---------------- level strips
+    scene.levels.forEach((levelId) => {
+      const x = layout.columns.get(levelId).x;
+      const g = group(svg, "sch-strips");
+      el("rect", { x, y: PAD, width: COL_W, height: STRIP_H, rx: 2, class: "sch-level-box" }, g);
+      text(g, x + 10, PAD + 22, scene.levelNames[levelId] || levelId, "sch-level-title");
+      const rooms = layout.byLevel.get(levelId) || [];
+      const risers = layout.circuitsByLevel.get(levelId) || [];
+      const summary = `${rooms.length} room${rooms.length === 1 ? "" : "s"} · ${risers.length} circuit${risers.length === 1 ? "" : "s"}`;
+      text(g, x + COL_W - 10, PAD + 22, summary, "sch-level-summary", "end");
+    });
+
+    // ---------------- rooms
+    const roomGroup = group(svg, "sch-rooms");
+    for (const room of scene.rooms) drawRoom(roomGroup, room, nodes);
+
+    // ---------------- branch lines into each room
+    for (const room of scene.rooms) {
+      const column = layout.columns.get(room.level);
+      if (!column) continue;
+      nodes[`roomSupply:${room.id}`] = el(
+        "path",
+        {
+          d: `M ${column.supplyX} ${room.radiatorY} H ${room.x + 4}`,
+          class: "sch-pipe sch-pipe-supply sch-pipe-branch",
+        },
+        svg,
+      );
+      nodes[`roomReturn:${room.id}`] = el(
+        "path",
+        {
+          d: `M ${room.x + room.w - 4} ${room.radiatorY} H ${column.returnX}`,
+          class: "sch-pipe sch-pipe-return sch-pipe-branch",
+        },
+        svg,
+      );
+    }
+
+    // ---------------- couplings
+    const couplingGroup = group(svg, "sch-couplings");
+    for (const room of scene.rooms) {
+      for (const coupling of room.couplings) {
+        const other = scene.rooms.find((r) => r.id === coupling.room);
+        if (!other) continue;
+        el(
+          "line",
+          {
+            x1: room.x + room.w / 2,
+            y1: room.y + room.h / 2,
+            x2: other.x + other.w / 2,
+            y2: other.y + other.h / 2,
+            class: "sch-coupling",
+          },
+          couplingGroup,
+        );
+      }
+    }
+
+    // ---------------- plant: boilers on the manifold, outdoor tag
+    const plant = group(svg, "sch-plant");
+    const manifoldY = layout.plantTop + 40;
+    const boilers = scene.boilers;
+    const count = Math.max(1, boilers.length);
+    const boilerW = Math.min(220, (layout.width - 2 * PAD - 60 * (count - 1)) / count);
+    boilers.forEach((boiler, index) => {
+      const x = PAD + 60 + index * (boilerW + 60);
+      const y = layout.plantTop + 60;
+      // Pipe stubs first: the boiler box is drawn over their ends.
+      el("path", { d: `M ${x + 24} ${y} V ${manifoldY}`, class: "sch-pipe sch-pipe-supply" }, plant);
+      el("path", { d: `M ${x + 48} ${manifoldY + 14} V ${y + 40}`, class: "sch-pipe sch-pipe-return" }, plant);
+      const g = group(plant, "sch-boiler", `translate(${x} ${y})`);
+      nodes[boiler.id] = {
+        kind: "boiler",
+        body: el("rect", { x: 0, y: 0, width: boilerW, height: 78, rx: 10, class: "sch-boiler-body" }, g),
+      };
+      // Coil (heat exchanger) inside the boiler block.
+      const coil = group(g, "sch-boiler-coil");
+      for (let i = 1; i <= 3; i += 1) {
+        el(
+          "path",
+          { d: `M 14 ${22 + i * 14} q 10 -8 20 0 t 20 0 t 20 0 t 20 0`, class: "sch-pipe sch-pipe-supply" },
+          coil,
+        );
+      }
+      nodes[boiler.id].state = text(g, 112, 24, "", "sch-boiler-state");
+      nodes[boiler.id].values = text(g, 112, 42, "", "sch-boiler-values");
+      nodes[boiler.id].setpoint = text(g, 112, 58, "", "sch-boiler-values");
+      const tag = group(plant, "sch-tag-group", `translate(${x + boilerW / 2 - 60} ${y + 86})`);
+      el("rect", { x: 0, y: 0, width: 120, height: 16, rx: 2, class: "sch-tag sch-tag-device" }, tag);
+      text(tag, 60, 11.5, shortestLabel(boiler.name, 20), "sch-tag-label", "middle");
+      nodes[`boilerTag:${boiler.id}`] = tag.firstChild;
+    });
+    el("path", { d: `M ${PAD} ${manifoldY} H ${layout.width - PAD}`, class: "sch-pipe sch-pipe-supply" }, plant);
+    el("path", { d: `M ${PAD} ${manifoldY + 14} H ${layout.width - PAD}`, class: "sch-pipe sch-pipe-return" }, plant);
+
+    // Heat pump outdoor unit (shown when the scenario declares one).
+    if (scene.scenario.heatpumps || scene.scenario.heat_pump) {
+      const g = group(plant, "sch-heatpump", `translate(${layout.width - PAD - 96} ${layout.plantTop + 8})`);
+      el("rect", { x: 0, y: 0, width: 96, height: 54, rx: 4, class: "sch-heatpump-body" }, g);
+      el("line", { x1: 10, y1: 12, x2: 86, y2: 12, class: "sch-heatpump-grille" }, g);
+      el("line", { x1: 10, y1: 20, x2: 86, y2: 20, class: "sch-heatpump-grille" }, g);
+      el("circle", { cx: 76, cy: 40, r: 10, class: "sch-heatpump-fan" }, g);
+      nodes.heatpumpTag = text(g, 48, 68, "Heat pump", "sch-tag-value", "middle");
+    }
+
+    const owner = group(plant, "sch-tag-group", `translate(${layout.width - PAD - 230} ${layout.plantTop + 8})`);
+    el("rect", { x: 0, y: 0, width: 230, height: 18, rx: 2, class: "sch-tag sch-tag-device" }, owner);
+    nodes.ownerTag = text(owner, 115, 13, "", "sch-tag-label", "middle");
+
+    const outdoor = group(plant, "sch-tag-group", `translate(${PAD} ${layout.plantTop + 8})`);
+    el("rect", { x: 0, y: 0, width: 150, height: 18, rx: 2, class: "sch-tag sch-tag-device" }, outdoor);
+    nodes.weather = text(outdoor, 75, 13, "", "sch-tag-label", "middle");
+
+    return { svg, nodes, signature: sceneSignature(scene) };
+  }
+
+  // Where the room readable area starts (used by the optional TC-01 overlay).
+  function roomCell(room) {
+    return { x: room.x + 8, y: room.y + 46, w: room.w - 16, h: room.h - 104 };
+  }
+
+  function drawRoom(parent, room, nodes) {
+    const g = group(parent, "sch-room", `translate(${room.x} ${room.y})`);
+    room.radiatorY = room.y + room.h - 46;
+    el("rect", { x: 0, y: 0, width: room.w, height: room.h, rx: 2, class: "sch-room-box" }, g);
+    text(g, 10, 20, room.name, "sch-room-title");
+    text(g, 10, 34, room.circuit ? `circuit: ${slugOf(room.circuit)}` : "", "sch-room-circuit");
+    // Programmable room thermostat tag: top right, below any AC tags.
+    const acCount = room.acs.length;
+    const tagY = 8 + acCount * 20;
+    const thermo = group(g, "sch-tag-group", `translate(${room.w - 120} ${tagY})`);
+    el("rect", { x: 0, y: 0, width: 108, height: 16, rx: 2, class: "sch-tag sch-tag-device" }, thermo);
+    text(thermo, 54, 11.5, "Thermostat", "sch-tag-label", "middle");
+    nodes[`roomTemp:${room.id}`] = text(thermo, 54, 27, "", "sch-tag-value", "middle");
+
+    // Radiators with a TRV between the radiator and the return branch.
+    let x = 24;
+    const y = room.h - 58;
+    for (const radiator of room.radiators) {
+      const rect = el("rect", { x, y, width: 62, height: 12, rx: 1, class: "sch-radiator" }, g);
+      const fins = group(g, "sch-radiator-fins");
+      for (let i = 1; i < 6; i += 1) {
+        el("line", { x1: x + i * 10, y1: y + 1, x2: x + i * 10, y2: y + 11 }, fins);
+      }
+      nodes[radiator.valve] = {
+        kind: "valve",
+        shape: el("circle", { cx: x + 70, cy: y + 6, r: 4.5, class: "sch-trv", "data-trv": radiator.valve }, g),
+        rect,
+      };
+      x += 116;
+      if (x > room.w - 90) break;
+    }
+
+    // ACs as tags on the right side.
+    let ay = 8;
+    for (const acId of room.acs) {
+      nodes[`acTag:${acId}`] = el(
+        "rect",
+        { x: room.w - 128, y: ay, width: 118, height: 15, rx: 2, class: "sch-tag sch-tag-device" },
+        g,
+      );
+      nodes[`acLabel:${acId}`] = text(g, room.w - 69, ay + 11, "", "sch-tag-label", "middle");
+      ay += 20;
+    }
+
+    nodes[`roomHeat:${room.id}`] = text(g, 10, room.h - 22, "", "sch-tag-value");
+    nodes[`roomSensors:${room.id}`] = text(g, room.w - 10, room.h - 22, "", "sch-tag-value", "end");
+    room.sensors.forEach((sensorId, index) => {
+      nodes[`sensor:${sensorId}`] = el(
+        "circle",
+        { cx: room.w - 10 - index * 11, cy: room.h - 8, r: 3.5, class: "sch-sensor" },
+        g,
+      );
+    });
+  }
+
+  // ------------------------------------------------------------- live update
+
+  function heatBand(temp) {
+    if (temp === null || temp === undefined) return "idle";
+    if (temp < 30) return "cold";
+    if (temp < 45) return "warm1";
+    if (temp < 58) return "warm2";
+    return "hot";
+  }
+
+  const PIPE_CLASSES = ["pipe-cold", "pipe-warm1", "pipe-warm2", "pipe-hot", "pipe-idle"];
+
+  function setPipe(node, temp, active) {
+    if (!node) return;
+    for (const name of PIPE_CLASSES) node.classList.remove(name);
+    node.classList.add(active && temp !== null && temp !== undefined ? `pipe-${heatBand(temp)}` : "pipe-idle");
+  }
+
+  function setText(node, value) {
+    if (node && node.textContent !== value) node.textContent = value;
+  }
+
+  function setClass(node, cls, on) {
+    if (node) node.classList.toggle(cls, !!on);
+  }
+
+  function fmt(value, digits = 0) {
+    if (value === null || value === undefined) return "–";
+    const number = Number(value);
+    return Number.isFinite(number) ? number.toFixed(digits) : String(value);
+  }
+
+  function update(snapshot) {
+    const nodes = state.nodes;
+    const scene = state.scene;
+    if (!scene) return;
+    const boilers = snapshot.boilers || {};
+    const circuits = snapshot.circuits || {};
+    const rooms = snapshot.rooms || {};
+    const valves = snapshot.radiator_valves || {};
+    const acs = snapshot.acs || {};
+    const sensors = snapshot.sensors || {};
+
+    for (const [id, boiler] of Object.entries(boilers)) {
+      const node = nodes[id];
+      if (!node) continue;
+      setText(node.state, boiler.firing ? "FIRING" : "idle");
+      setText(node.values, `flow ${fmt(boiler.flow_temperature)} °C`);
+      const owner = boiler.controlled_by === "heatpumpsn" ? "HeatpumpsN" : "simulator";
+      setText(node.setpoint, `setpoint ${fmt(boiler.setpoint)} °C · ${owner}`);
+      node.state.classList.toggle("hot", !!boiler.firing);
+      node.body.classList.toggle("firing", !!boiler.firing);
+      node.body.classList.toggle("fault", !!boiler.fault);
+      node.body.classList.toggle("disabled", !boiler.enabled);
+    }
+
+    if (nodes.weather) setText(nodes.weather, `Outdoor ${fmt(snapshot.outdoor?.temperature, 1)} °C`);
+    if (nodes.ownerTag) {
+      const owned = Object.values(boilers).filter((b) => b.controlled_by === "heatpumpsn").length;
+      const ctl = snapshot.controller || {};
+      const state = ctl.status ? ` · ${ctl.status}` : "";
+      setText(nodes.ownerTag, owned ? `HeatpumpsN owns boiler, pumps${state}` : "simulator owns the plant");
+      nodes.ownerTag.classList.toggle("hot", ctl.status === "online");
+    }
+
+    for (const circuit of scene.circuits) {
+      const live = circuits[circuit.id] || {};
+      const on = !!live.pump_on;
+      setClass(nodes[`pump:${circuit.id}`], "on", on);
+      setClass(nodes[`zoneValve:${circuit.id}`], "open", on);
+      setText(nodes[`circuitValveState:${circuit.id}`], on ? "ON" : "OFF");
+      const levelId = circuit.levelId || scene.levels[0];
+      setPipe(nodes[`trunkSupply:${levelId}`], live.flow_temperature, on);
+      setPipe(nodes[`trunkReturn:${levelId}`], live.return_temperature, on);
+      // Riser segments: red while the circuit runs, grey when idle.
+      for (const key of [`riserIn:${circuit.id}`, `riserOut:${circuit.id}`]) {
+        const segment = nodes[key];
+        if (!segment) continue;
+        segment.classList.toggle("sch-pipe-supply", on);
+        segment.classList.toggle("sch-pipe-riser-idle", !on);
+      }
+    }
+
+    for (const room of scene.rooms) {
+      const live = rooms[room.id];
+      const circuit = circuits[room.circuit] || {};
+      setPipe(nodes[`roomSupply:${room.id}`], circuit.flow_temperature, !!circuit.pump_on);
+      setPipe(nodes[`roomReturn:${room.id}`], circuit.return_temperature, !!circuit.pump_on);
+      if (live) {
+        const tag = nodes[`roomTemp:${room.id}`];
+        setText(tag, `${live.temperature.toFixed(1)} °C`);
+        if (tag) {
+          tag.classList.toggle("cold", live.temperature < 19);
+          tag.classList.toggle("warm", live.temperature >= 21.5);
+        }
+        setText(nodes[`roomHeat:${room.id}`], live.heat_input_kw > 0.02 ? `${live.heat_input_kw.toFixed(2)} kW` : "");
+      }
+      for (const radiator of room.radiators) {
+        const valve = valves[radiator.valve];
+        const node = nodes[radiator.valve];
+        if (!valve || !node) continue;
+        setClass(node.shape, "open", !!valve.on);
+        setClass(node.shape, "fault", !!valve.fault);
+        setClass(node.rect, "hot", !!valve.on && !!circuit.pump_on);
+      }
+      for (const acId of room.acs) {
+        const ac = acs[acId];
+        if (!ac) continue;
+        const running = ac.mode !== "off" && !ac.fault;
+        setClass(nodes[`acTag:${acId}`], "active", running);
+        setText(nodes[`acLabel:${acId}`], `AC ${running ? (ac.heating ? "HEAT" : "idle") : "off"} ${fmt(ac.target)}°C`);
+      }
+      const readings = room.sensors
+        .map((id) => sensors[id])
+        .filter(Boolean)
+        .map((reading) => fmt(reading.value, 1));
+      if (readings.length) {
+        setText(nodes[`roomSensors:${room.id}`], `${readings.join(" / ")} °C`);
+      }
+      for (const sensorId of room.sensors) {
+        const reading = sensors[sensorId];
+        if (!reading) continue;
+        setClass(nodes[`sensor:${sensorId}`], "fault", !!reading.fault);
+        setClass(nodes[`sensor:${sensorId}`], "offline", !reading.available);
+      }
+    }
+  }
+
+  // -------------------------------------------------------------- public API
+
   function render(container, scenario, snapshot) {
     state.lastScenario = scenario;
     const scene = buildScene(scenario);
@@ -575,7 +607,6 @@
   }
 
   function draw(scene, container) {
-    scene.scenario = state.lastScenario || scene.scenario;
     state.scene = scene;
     const drawing = drawSvg(scene);
     state.nodes = drawing.nodes;
@@ -586,19 +617,10 @@
     return drawing.svg;
   }
 
-  function layoutForTest(scenario) {
-    const scene = buildScene(scenario);
-    const layout = buildLayout(scene);
-    return { scene, layout };
-  }
-
-  // Cheap path for the 2 s refresh: reuse the drawing, update values/classes.
   function refresh(snapshot) {
     if (state.scene) update(snapshot);
   }
 
-  // Attach the drawing to another container (e.g. the overlay) without
-  // rebuilding it; the module then updates that attached copy.
   function moveTo(container) {
     if (!state.scene) return false;
     const drawing = drawSvg(state.scene);
@@ -608,7 +630,12 @@
     return true;
   }
 
-  const api = { buildScene, render, refresh, moveTo, layoutForTest };
+  function layoutForTest(scenario) {
+    const scene = buildScene(scenario);
+    return { scene, layout: buildLayout(scene) };
+  }
+
+  const api = { buildScene, render, refresh, moveTo, layoutForTest, roomCell };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   if (typeof window !== "undefined") window.Schematic = api;
 })();

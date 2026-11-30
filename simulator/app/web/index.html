@@ -71,7 +71,7 @@
   .scene-panel .head { display: flex; align-items: center; gap: 10px; margin-bottom: 6px; }
   .scene-panel .head h2 { margin: 0; font-size: 13px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); }
   .scene-panel .head .spacer { flex: 1; }
-  .scene-mini { width: 100%; height: 380px; overflow: hidden; border-radius: 8px; background: #10161d; }
+  .scene-mini { width: 100%; height: 420px; overflow: hidden; border-radius: 8px; background: #ffffff; }
   .scene-mini .sch-svg { width: 100%; height: 100%; display: block; }
 
   /* ---------- scene overlay ---------- */
@@ -82,12 +82,12 @@
   .scene-overlay .bar .spacer { flex: 1; }
   .scene-overlay .body { flex: 1; display: grid; grid-template-columns: 1fr 340px; min-height: 0; }
   .scene-overlay .drawing { overflow: auto; padding: 14px; }
-  .scene-overlay .drawing .sch-svg { width: 100%; height: auto; display: block; background: #10161d; border-radius: 10px; }
+  .scene-overlay .drawing .sch-svg { width: 100%; height: auto; display: block; background: #ffffff; border-radius: 10px; }
   .scene-editor { border-left: 1px solid var(--line); overflow: auto; padding: 12px 14px; background: var(--panel); }
   .scene-editor h3 { margin: 14px 0 6px; font-size: 11px; text-transform: uppercase; letter-spacing: .1em; color: var(--muted); }
   .scene-editor h3:first-child { margin-top: 0; }
   .scene-editor label { font-size: 11px; }
-  #sceneEditor .sch-svg { max-height: 46vh; }
+  #sceneEditor .sch-svg { max-height: 46vh; background: #ffffff; }
   .scene-editor input, .scene-editor select { padding: 4px 6px; font-size: 12px; }
   .scene-editor .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
   .scene-editor .apply-row { position: sticky; bottom: 0; background: var(--panel); padding-top: 10px; display: flex; gap: 8px; }
@@ -157,6 +157,7 @@
         <h2>Scene</h2>
         <span id="sceneName" class="muted tiny"></span>
         <div class="spacer"></div>
+        <label class="tiny muted" style="display:flex;align-items:center;gap:4px"><input id="sceneCells" type="checkbox" style="width:auto"> cells</label>
         <button id="openScene" class="small primary">Open</button>
       </div>
       <div id="sceneMini" class="scene-mini"></div>
@@ -303,9 +304,96 @@ async function loadScenarioDetail(id) {
   }
 }
 
+// Game-of-Life style cell glow inside each room (TC-01 style, optional).
+// The board is a 12 x 7 grid that lives inside the room's drawing area, so the
+// pattern is traced onto the scene without leaving its borders.
+const cellState = new Map(); // room id -> Uint8Array
+
+function cellGrid(w, h) {
+  // Cell size follows the room area so the board fits any room size.
+  const cols = Math.max(6, Math.min(16, Math.round(w / 16)));
+  const rows = Math.max(3, Math.min(9, Math.round(h / 16)));
+  return { cols, rows };
+}
+
+function heatCells(roomId, temperature, heatKw, cols, rows) {
+  let cells = cellState.get(roomId);
+  if (!cells || cells.length !== cols * rows) {
+    cells = new Uint8Array(cols * rows);
+    // A small stable seed per room so every room starts with a pattern.
+    const seed = [...roomId].reduce((sum, ch) => sum + ch.charCodeAt(0), 0);
+    for (let i = 0; i < cells.length; i += 1) cells[i] = (i * 7 + seed) % 5 === 0 ? 1 : 0;
+    cellState.set(roomId, cells);
+  }
+  const step = (grid) => {
+    const next = new Uint8Array(grid.length);
+    for (let r = 0; r < rows; r += 1) {
+      for (let c = 0; c < cols; c += 1) {
+        let n = 0;
+        for (let dr = -1; dr <= 1; dr += 1) {
+          for (let dc = -1; dc <= 1; dc += 1) {
+            if (!dr && !dc) continue;
+            const rr = (r + dr + rows) % rows;
+            const cc = (c + dc + cols) % cols;
+            n += grid[rr * cols + cc];
+          }
+        }
+        const alive = grid[r * cols + c] === 1;
+        next[r * cols + c] = alive ? (n === 2 || n === 3 ? 1 : 0) : n === 3 ? 1 : 0;
+      }
+    }
+    return next;
+  };
+  return { grid: cells, step: step(cells), warm: temperature >= 20.5, active: heatKw > 0.05 };
+}
+
+function renderHeatCells(container, scenario, snapshot) {
+  const existing = container.querySelector(".sch-thermal");
+  if (existing) existing.remove();
+  const svg = container.querySelector("svg");
+  if (!svg || !scenario) return;
+  const NS = "http://www.w3.org/2000/svg";
+  const layer = document.createElementNS(NS, "g");
+  layer.setAttribute("class", "sch-thermal");
+  const rooms = snapshot.rooms || {};
+  for (const room of scenario.rooms) {
+    const cell = window.Schematic.roomCell(room);
+    const live = rooms[room.id];
+    if (!cell || !live) continue;
+    const { cols, rows } = cellGrid(cell.w, cell.h);
+    const cw = cell.w / cols;
+    const ch = cell.h / rows;
+    const { step, warm, active } = heatCells(room.id, live.temperature, live.heat_input_kw, cols, rows);
+    const grid = document.createElementNS(NS, "g");
+    grid.setAttribute("class", "sch-thermal-grid");
+    step.forEach((alive, index) => {
+      if (!alive) return;
+      const r = Math.floor(index / cols);
+      const c = index % cols;
+      const rect = document.createElementNS(NS, "rect");
+      rect.setAttribute("x", String(cell.x + c * cw + 1));
+      rect.setAttribute("y", String(cell.y + r * ch + 1));
+      rect.setAttribute("width", String(Math.max(1, cw - 2)));
+      rect.setAttribute("height", String(Math.max(1, ch - 2)));
+      rect.setAttribute("rx", "1.5");
+      rect.setAttribute("class", "sch-cell" + (active ? " active" : "") + (warm ? " warm" : ""));
+      grid.appendChild(rect);
+    });
+    layer.appendChild(grid);
+  }
+  svg.insertBefore(layer, svg.firstChild);
+}
+
 // Cheap repaint of the scene views on every poll (2 s); rebuilds only on change.
 function refreshScene(snapshot) {
   if (!state.scenario) return;
+  const target = $("sceneOverlay").classList.contains("open") ? $("sceneCanvas") : $("sceneMini");
+  if ($("sceneCells").checked && target.querySelector("svg")) {
+    renderHeatCells(target, state.scenario, snapshot);
+  } else {
+    const layer = target.querySelector(".sch-thermal");
+    if (layer) layer.remove();
+  }
   if ($("sceneOverlay").classList.contains("open")) {
     if (!$("sceneCanvas").querySelector("svg") && window.Schematic.moveTo($("sceneCanvas"))) {
       // Attached for the first time in this open.
@@ -531,6 +619,7 @@ async function openScene() {
 }
 
 $("openScene").onclick = openScene;
+$("sceneCells").onchange = () => refreshScene(state.snapshot);
 $("sceneClose").onclick = () => $("sceneOverlay").classList.remove("open");
 $("sceneApply").onclick = applyScene;
 document.addEventListener("keydown", (event) => {

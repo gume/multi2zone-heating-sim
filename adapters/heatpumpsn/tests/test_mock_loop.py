@@ -143,7 +143,9 @@ async def test_demand_message_routing(monkeypatch) -> None:
         seen: dict = {}
         monkeypatch.setattr(adapter, "_post_mock_intent", lambda body: seen.update(body))
         adapter._on_demand("circuit.upstairs", "ON")
-        assert seen == {"heating_loop_2": True}
+        # The push also carries the keep-alive flag the mock uses to refresh
+        # demand timestamps.
+        assert seen == {"keepalive": True, "heating_loop_2": True}
 
         seen.clear()
         adapter._on_demand("circuit.unknown", "ON")

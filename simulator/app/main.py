@@ -110,6 +110,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             settings.mqtt_base,
             settings.bridge_mode,
             on_command=lambda sid, sig, payload: _mqtt_command(ctx, sid, sig, payload),
+            controller_base=settings.controller_mqtt_base,
+            on_controller=lambda suffix, payload: _controller_message(ctx, suffix, payload),
         )
         ctx.mqtt.start()
 
@@ -651,6 +653,17 @@ def _run_loop(ctx: Context) -> None:
     if steps:
         if ctx.mqtt:
             ctx.mqtt.publish_state(ctx.snapshot(), ctx.manifest())
+
+
+def _controller_message(ctx: Context, suffix: str, payload: str) -> None:
+    """Apply a HeatpumpsN controller message (state/# and status)."""
+    plant = ctx.plant
+    if plant is None:
+        return
+    if suffix == "status":
+        plant.controller["status"] = payload.strip()
+        return
+    plant.apply_controller(suffix, payload)
 
 
 def _mqtt_command(ctx: Context, sim_id: str, signal: str, payload: str) -> None:

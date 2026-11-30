@@ -48,9 +48,24 @@ class LevelConfig(BaseModel):
     rooms: list[str] = Field(default_factory=list)
 
 
+class HeatpumpsNLink(BaseModel):
+    """Optional HeatpumpsN controller bound to a circuit.
+
+    When a circuit declares a controller output, the boiler/pump/mixer for that
+    circuit become *observed*: the controller owns them and the simulator
+    mirrors its relays and mixer. The simulator still models the physics.
+    """
+
+    controller: str = "heatpumpsn"
+    pump_relay: str | None = None
+    heater_relay: str | None = None
+    mixer_output: bool = False
+
+
 class BoilerConfig(BaseModel):
     id: str
     name: str
+    controller: HeatpumpsNLink | None = None
     power_kw: float = Field(default=24.0, gt=0.0)
     setpoint: float = 65.0
     thermal_capacity_kj_per_k: float = Field(default=120.0, gt=0.0)
@@ -69,6 +84,8 @@ class CircuitConfig(BaseModel):
     boiler: str
     pump: str | None = None
     mixer: str | None = None
+    # Optional HeatpumpsN ownership of this circuit's mixer.
+    controller: HeatpumpsNLink | None = None
     supply_setpoint: float = 45.0
     pipe_thermal_capacity_kj_per_k: float = Field(default=30.0, gt=0.0)
     initial_flow_temperature: float = 45.0
@@ -82,6 +99,7 @@ class PumpConfig(BaseModel):
     power_w: float = Field(default=45.0, ge=0.0)
     initial_on: bool = False
     overrun_s: float = Field(default=0.0, ge=0.0)
+    controller: HeatpumpsNLink | None = None
 
 
 class MixerConfig(BaseModel):
@@ -103,7 +121,8 @@ class RadiatorValveConfig(BaseModel):
 
 class RadiatorConfig(BaseModel):
     id: str
-    valve: str
+    # None means a floor loop / manifold without a valve: heat follows the pump.
+    valve: str | None = None
     power_kw_at_dt50: float = Field(default=1.0, ge=0.0)
     thermal_mass_kj_per_k: float = Field(default=0.0, ge=0.0)
 
@@ -254,7 +273,7 @@ class Scenario(BaseModel):
             if room.circuit not in circuit_ids:
                 errors.append(f"room {room.id}: unknown circuit {room.circuit}")
             for radiator in room.radiators:
-                if radiator.valve not in valve_ids:
+                if radiator.valve is not None and radiator.valve not in valve_ids:
                     errors.append(f"radiator {radiator.id}: unknown valve {radiator.valve}")
             for ac_id in room.acs:
                 if ac_id not in ac_ids:

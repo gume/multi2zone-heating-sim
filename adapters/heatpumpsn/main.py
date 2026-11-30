@@ -193,24 +193,53 @@ async def _sim_patch(client: httpx.AsyncClient, path: str, body: dict[str, Any])
         log.warning("simulator command %s failed: %s", path, exc)
 
 
+def _controlled(device: dict[str, Any]) -> bool:
+    return device.get("controlled_by") == "heatpumpsn"
+
+
+def _controller_circuits(sim: dict[str, Any]) -> set[str]:
+    """Circuits whose pump is bound to the external controller."""
+    controls = {name for name, pump in (sim.get("pumps") or {}).items() if _controlled(pump)}
+    owned = set()
+    for circuit_id, circuit in (sim.get("circuits") or {}).items():
+        if controls and circuit.get("pump_on") is not None:
+            # Match by the circuit's pump device when the ids line up.
+            slug = circuit_id.split(".")[-1]
+            if any(name.endswith(slug) for name in controls):
+                owned.add(circuit_id)
+    return owned
+
+
 async def _apply_outputs(
     client: httpx.AsyncClient,
     sim: dict[str, Any],
     hpn: dict[str, Any],
 ) -> None:
+    """Mirror HeatpumpsN outputs onto simulator devices it does not own.
+
+    Scenarios can bind a pump, boiler or mixer to the controller (see
+    ``HeatpumpsNLink``). Those devices are updated from the controller's MQTT
+    state by the simulator itself; the adapter only drives the plain devices.
+    """
     mapping = _resolve_sim_mapping(sim)
     relays = hpn.get("circuits") or {}
 
+    pumps = sim.get("pumps", {})
     for key, circuit_id in mapping.items():
         info = relays.get(key) or {}
         on = _truthy(info.get("phys"))
-        await _sim_patch(client, f"/api/v1/circuits/{circuit_id}/pump", {"on": on})
+        # A circuit whose pump is owned by the controller is already mirrored
+        # by the simulator (controller link in the scenario).
+        owned = circuit_id in _controller_circuits(sim)
+        if not owned:
+            await _sim_patch(client, f"/api/v1/circuits/{circuit_id}/pump", {"on": on})
 
     # Boiler output: the heater relay is on when any circuit is served.
-    boilers = list(sim.get("boilers", {}).keys())
-    if boilers:
+    boilers = sim.get("boilers", {})
+    boiler = next(iter(boilers.items()), None)
+    if boiler is not None and not _controlled(boiler[1]):
         heater = _truthy((hpn.get("heater") or {}).get("phys"))
-        await _sim_patch(client, f"/api/v1/boilers/{boilers[0]}", {"enabled": heater})
+        await _sim_patch(client, f"/api/v1/boilers/{boiler[0]}", {"enabled": heater})
 
     # Mixer: HeatpumpsN owns the floor mixer; drive every mixer-bearing circuit.
     # An absent mixerMotion key means the firmware has no mixer on that output,
@@ -226,8 +255,11 @@ async def _apply_outputs(
         command = "open"
     else:
         command = "close"
+    mixers = sim.get("mixers", {})
     for circuit_id, circuit in sim.get("circuits", {}).items():
         if circuit.get("mixer_position") is None:
+            continue
+        if any(_controlled(mixer) for mixer in mixers.values()):
             continue
         await _sim_patch(client, f"/api/v1/circuits/{circuit_id}/mixer", {"command": command})
 
@@ -272,6 +304,7 @@ def _push_demands() -> None:
 
 
 def _on_setpoint(value: str) -> None:
+    """Forward HA's floor setpoint to HeatpumpsN on the firmware topic."""
     global _last_floor_setpoint
     try:
         setpoint = float(value)
@@ -280,6 +313,10 @@ def _on_setpoint(value: str) -> None:
     _last_floor_setpoint = setpoint
     if HPN_MODE == "mock":
         _post_mock_intent({"floor_setpoint": setpoint})
+        return
+    # The real controller listens on <base>/cmd/floor_setpoint (retained).
+    if _mqtt_client is not None:
+        _mqtt_client.publish(f"{MQTT_BASE}/cmd/floor_setpoint", f"{setpoint:.1f}", retain=True)
 
 
 def _post_mock_intent(body: dict[str, Any]) -> None:

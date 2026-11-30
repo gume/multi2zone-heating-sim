@@ -34,6 +34,9 @@ from .models import (
 class BoilerState:
     cfg: BoilerConfig
     enabled: bool
+    # True when a HeatpumpsN controller owns the boiler relay: the simulator
+    # then mirrors the controller instead of running its own regulation.
+    observed: bool = False
     firing: bool = False
     flow_temp: float = 55.0
     return_temp: float = 45.0
@@ -45,6 +48,7 @@ class BoilerState:
 @dataclass
 class PumpState:
     cfg: PumpConfig
+    observed: bool = False
     requested_on: bool = False
     on: bool = False
     feedback: bool = False
@@ -55,6 +59,7 @@ class PumpState:
 @dataclass
 class MixerState:
     cfg: MixerConfig
+    observed: bool = False
     position: float = 0.0
     target_position: float = 0.0
     moving: bool = False
@@ -126,6 +131,8 @@ class Plant:
         self.rooms: dict[str, RoomState] = {}
         self.circuits: dict[str, CircuitState] = {}
         self.faults: dict[str, FaultConfig] = {}
+        # HeatpumpsN controller state mirrored from MQTT (state/# topics).
+        self.controller: dict[str, Any] = {}
         self._build()
 
     # ------------------------------------------------------------------ setup
@@ -135,18 +142,29 @@ class Plant:
             b.id: BoilerState(
                 cfg=b,
                 enabled=b.initial_enabled,
+                observed=b.controller is not None,
                 flow_temp=b.initial_flow_temperature,
                 return_temp=b.initial_return_temperature,
             )
             for b in s.boilers
         }
         self.pumps = {
-            p.id: PumpState(cfg=p, requested_on=p.initial_on, on=p.initial_on, feedback=p.initial_on)
+            p.id: PumpState(
+                cfg=p,
+                observed=p.controller is not None,
+                requested_on=p.initial_on,
+                on=p.initial_on,
+                feedback=p.initial_on,
+            )
             for p in s.pumps
+        }
+        observed_mixers = {
+            c.mixer for c in s.circuits if c.mixer and (c.controller and c.controller.mixer_output)
         }
         self.mixers = {
             m.id: MixerState(
                 cfg=m,
+                observed=m.id in observed_mixers,
                 position=m.initial_position,
                 target_position=m.initial_position,
             )
@@ -277,6 +295,9 @@ class Plant:
             boiler.fault = fault
             if fault or forced_off:
                 boiler.firing = False
+            elif boiler.observed:
+                # The controller decides firing; the plant only follows.
+                boiler.firing = boiler.enabled
             else:
                 desired = boiler.enabled and boiler.flow_temp < boiler.cfg.setpoint - 1.0
                 if boiler.firing and boiler.flow_temp >= boiler.cfg.setpoint + 0.5:
@@ -317,7 +338,10 @@ class Plant:
                 pump.on = False
                 pump.feedback = False
                 continue
-            if pump.requested_on:
+            if pump.observed:
+                pump.on = pump.requested_on
+                pump.overrun_remaining = 0.0
+            elif pump.requested_on:
                 pump.on = True
                 pump.overrun_remaining = pump.cfg.overrun_s
             elif pump.overrun_remaining > 0.0:
@@ -336,6 +360,10 @@ class Plant:
             mixer.fault = stuck or unreachable
             if stuck or unreachable:
                 mixer.moving = False
+                continue
+            if mixer.observed:
+                mixer.moving = abs(mixer.target_position - mixer.position) > 0.5
+                mixer.position = mixer.target_position
                 continue
             delta = mixer.target_position - mixer.position
             if abs(delta) <= 0.05:
@@ -427,8 +455,9 @@ class Plant:
 
             heat_kw = 0.0
             for radiator in room.cfg.radiators:
-                valve = self.valves.get(radiator.valve)
-                if not pump_on or valve is None or not valve.on:
+                valve = self.valves.get(radiator.valve) if radiator.valve else None
+                # A radiator without a valve is a floor loop: the pump gates it.
+                if not pump_on or (radiator.valve and valve is not None and not valve.on):
                     continue
                 dt50 = max(0.0, flow_temp - room.temperature)
                 heat_kw += radiator.power_kw_at_dt50 * min(1.5, dt50 / 50.0)
@@ -482,6 +511,13 @@ class Plant:
             boiler.enabled = enabled
         if setpoint is not None:
             boiler.cfg.setpoint = setpoint
+        self.revision += 1
+
+    def set_boiler_observed(self, boiler_id: str, firing: bool) -> None:
+        """Mirror a controller's heater relay onto an observed boiler."""
+        boiler = self._get(self.boilers, boiler_id, "boiler")
+        boiler.enabled = firing
+        boiler.firing = firing
         self.revision += 1
 
     def set_pump(self, pump_id: str, on: bool) -> None:
@@ -585,6 +621,48 @@ class Plant:
         self.load(self.scenario)
 
     # ------------------------------------------------------------------ faults
+    # ---------------------------------------------------------------- controller
+    def apply_controller(self, suffix: str, payload: str) -> None:
+        """Mirror a HeatpumpsN MQTT ``state/...`` message onto owned devices.
+
+        The controller owns the relays and the mixer; the simulator maps them
+        to the devices bound to it in the scenario and keeps modelling the
+        physics (flow, rooms, sensors).
+        """
+        key = suffix.split("/")[-1]
+        value = payload.strip()
+        self.controller[key] = value
+        on = value.upper() in {"ON", "1", "TRUE"}
+
+        if key == "heater_physical":
+            for boiler in self.boilers.values():
+                if boiler.observed:
+                    self.set_boiler_observed(boiler.cfg.id, on)
+        elif key in {"pump_1_physical", "pump_2_physical", "floor_pump_physical"}:
+            for pump in self.pumps.values():
+                if not pump.observed:
+                    continue
+                relay = pump.cfg.controller.pump_relay if pump.cfg.controller else None
+                if relay and relay == key:
+                    pump.requested_on = on
+                    pump.on = on
+                    pump.feedback = on
+        elif key == "mixer_position":
+            try:
+                position = float(value)
+            except ValueError:
+                return
+            for mixer in self.mixers.values():
+                if mixer.observed and not mixer.fault:
+                    mixer.target_position = max(0.0, min(100.0, position))
+        elif key == "floor_setpoint":
+            for circuit in self.circuits.values():
+                try:
+                    circuit.cfg.supply_setpoint = float(value)
+                except ValueError:
+                    continue
+        self.revision += 1
+
     def add_fault(self, fault: FaultConfig) -> FaultConfig:
         self.faults[fault.id] = fault
         self.events.add(
@@ -637,6 +715,7 @@ class Plant:
             "boilers": {
                 bid: {
                     "enabled": b.enabled,
+                    "controlled_by": "heatpumpsn" if b.observed else "simulator",
                     "firing": b.firing,
                     "setpoint": b.cfg.setpoint,
                     "flow_temperature": round(b.flow_temp, 2),
@@ -659,6 +738,7 @@ class Plant:
             "pumps": {
                 pid: {
                     "on": p.on,
+                    "controlled_by": "heatpumpsn" if p.observed else "simulator",
                     "feedback": p.feedback,
                     "fault": p.fault,
                 }
@@ -666,6 +746,7 @@ class Plant:
             },
             "mixers": {
                 mid: {
+                    "controlled_by": "heatpumpsn" if m.observed else "simulator",
                     "position": round(m.position, 1),
                     "target_position": round(m.target_position, 1),
                     "moving": m.moving,
@@ -715,6 +796,7 @@ class Plant:
                 }
                 for sid, s in self.sensors.items()
             },
+            "controller": dict(self.controller),
             "faults": [
                 {
                     "id": f.id,

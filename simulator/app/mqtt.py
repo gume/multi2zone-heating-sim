@@ -27,11 +27,16 @@ class MqttPublisher:
         base: str,
         mode: str,
         on_command: Callable[[str, str, str], None] | None = None,
+        controller_base: str = "",
+        on_controller: Callable[[str, str], None] | None = None,
     ) -> None:
         self.url = url
         self.base = base.strip("/") or "m2z"
         self.mode = mode
         self.on_command = on_command
+        # HeatpumpsN controller topic base (state/# and cmd/#).
+        self.controller_base = controller_base.strip("/")
+        self.on_controller = on_controller
         self._client: Any = None
         self._thread: threading.Thread | None = None
         self._stop = threading.Event()
@@ -42,7 +47,9 @@ class MqttPublisher:
 
     # ------------------------------------------------------------------ setup
     def start(self) -> None:
-        if not self.url or self.mode not in {"mqtt", "both"}:
+        # Even in REST bridge mode the simulator subscribes to the controller
+        # topics (HeatpumpsN state mirroring).
+        if not self.url or (self.mode not in {"mqtt", "both"} and not self.controller_base):
             return
         try:
             import paho.mqtt.client as mqtt  # type: ignore
@@ -86,12 +93,20 @@ class MqttPublisher:
         self.connected = True
         self.last_error = None
         client.subscribe(f"{self.base}/command/#")
+        if self.controller_base:
+            client.subscribe(f"{self.controller_base}/state/#")
+            client.subscribe(f"{self.controller_base}/status")
         client.publish(f"{self.base}/availability", "online", retain=True)
 
     def _on_disconnect(self, client: Any, userdata: Any, flags: Any, reason_code: Any, properties: Any = None) -> None:
         self.connected = False
 
     def _on_message(self, client: Any, userdata: Any, message: Any) -> None:
+        if self.controller_base and message.topic.startswith(self.controller_base + "/"):
+            if self.on_controller is not None:
+                suffix = message.topic[len(self.controller_base) + 1 :]
+                self.on_controller(suffix, message.payload.decode("utf-8", errors="replace"))
+            return
         if self.on_command is None:
             return
         parts = message.topic.split("/")
@@ -125,6 +140,18 @@ class MqttPublisher:
 
         if self.mode == "mqtt":
             self.publish_discovery(manifest)
+
+    def publish_controller_state(self, snapshot: dict[str, Any]) -> None:
+        """Publish simulator-side controller mirrors (retained like the firmware)."""
+        if self._client is None or not self.connected or not self.controller_base:
+            return
+        payloads: dict[str, str] = {}
+        for circuit_id in snapshot.get("circuits", {}):
+            key = controller_circuit_key(circuit_id)
+            if key:
+                payloads[f"state/power_{key}"] = f"{_pump_power(snapshot, circuit_id):.1f}"
+        for suffix, payload in payloads.items():
+            self._client.publish(f"{self.controller_base}/{suffix}", payload, qos=1, retain=True)
 
     def publish_discovery(self, manifest: dict[str, Any]) -> None:
         if self._client is None or not self.connected:
@@ -180,6 +207,26 @@ class MqttPublisher:
                 config["options"] = extra.get("options", [])
             topic = f"homeassistant/{platform}/{node}/{object_id}/config"
             self._client.publish(topic, json.dumps(config), retain=True)
+
+
+def controller_circuit_key(circuit_id: str) -> str | None:
+    """Map a simulator circuit id to a HeatpumpsN circuit key (rad1/rad2/floor)."""
+    slug = circuit_id.split(".")[-1]
+    for key in ("rad1", "rad2", "floor"):
+        if slug == key or slug.startswith(key):
+            return key
+    return None
+
+
+def _pump_power(snapshot: dict[str, Any], circuit_id: str) -> float:
+    """Pump electrical power for the controller's power sensors."""
+    circuits = snapshot.get("circuits", {})
+    if not circuits.get(circuit_id, {}).get("pump_on"):
+        return 0.0
+    for pump in snapshot.get("pumps", {}).values():
+        if pump.get("on"):
+            return 12.0
+    return 10.0
 
 
 def _parse_url(url: str) -> tuple[str, int]:

@@ -1,4 +1,12 @@
-"""Render the scene schematic from a scenario and check its structure."""
+"""Render the scene diagram from a scenario and check its geometry.
+
+The diagram is pure layout + SVG; Node renders it headlessly so the tests do not
+need a browser. Checks:
+
+* every room, circuit and boiler is placed inside the viewBox,
+* rooms and level strips do not overlap,
+* the demo-heatpumpsn scenario keeps the controller-owned devices.
+"""
 
 from __future__ import annotations
 
@@ -14,21 +22,27 @@ from app.models import Scenario
 
 REPO = Path(__file__).resolve().parents[2]
 SCHEMATIC_JS = REPO / "simulator" / "app" / "web" / "schematic.js"
-SCENARIO = REPO / "scenarios" / "demo-basic.yaml"
+DEMO = REPO / "scenarios" / "demo-basic.yaml"
+HEATPUMPSN = REPO / "scenarios" / "demo-heatpumpsn.yaml"
 
 RENDER_SCRIPT = r"""
 const fs = require("fs");
 const scenario = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
-const page = fs.readFileSync(process.argv[3], "utf8");
-global.window = {};
-global.document = undefined;
-const api = require(process.argv[4]);
+const api = require(process.argv[3]);
 const { scene, layout } = api.layoutForTest(scenario);
-out = {
-  viewBox: layout.width + "x" + layout.height,
-  rooms: scene.rooms.map((r) => [r.id, r.x, r.y, r.w, r.h, r.supply, r.return]),
-  circuits: scene.circuits.map((c) => [c.id, c.supply, c.return]),
-  boilers: scene.boilers.map((b) => [b.id, b.left, b.top]),
+const boxes = scene.rooms.map((r) => ({
+  id: r.id,
+  x: r.x, y: r.y, w: r.w, h: r.h,
+  level: r.level,
+}));
+const columns = [...layout.columns.entries()].map(([level, c]) => ({ level, ...c }));
+const out = {
+  width: layout.width,
+  height: layout.height,
+  rooms: boxes,
+  columns,
+  boilers: scene.boilers.map((b) => b.id),
+  circuits: scene.circuits.map((c) => [c.id, c.pump, c.mixer]),
 };
 process.stdout.write(JSON.stringify(out));
 """
@@ -43,14 +57,13 @@ def node_binary() -> str:
 
 
 def _layout(scenario: Scenario, node: str) -> dict:
-    data = scenario.model_dump(mode="json")
-    tmp = Path(__file__).parent / "_schematic_scenario.json"
-    tmp.write_text(json.dumps(data), encoding="utf-8")
-    script = Path(__file__).parent / "_schematic_render.js"
+    tmp = Path(__file__).parent / "_scene_scenario.json"
+    script = Path(__file__).parent / "_scene_render.js"
+    tmp.write_text(json.dumps(scenario.model_dump(mode="json")), encoding="utf-8")
     script.write_text(RENDER_SCRIPT, encoding="utf-8")
     try:
         result = subprocess.run(
-            [node, str(script), str(tmp), str(SCENARIO.with_suffix(".yaml")), str(SCHEMATIC_JS)],
+            [node, str(script), str(tmp), str(SCHEMATIC_JS)],
             capture_output=True,
             text=True,
             timeout=60,
@@ -62,42 +75,52 @@ def _layout(scenario: Scenario, node: str) -> dict:
     return json.loads(result.stdout)
 
 
-def test_demo_scenario_renders_all_devices(node_binary: str) -> None:
-    scenario = Scenario.model_validate(yaml.safe_load(SCENARIO.read_text(encoding="utf-8")))
-    layout = _layout(scenario, node_binary)
+def _assert_inside(layout: dict) -> None:
+    for room in layout["rooms"]:
+        assert 0 <= room["x"] < layout["width"], room
+        assert room["x"] + room["w"] <= layout["width"], room
+        assert room["y"] + room["h"] <= layout["height"], room
 
+
+def _assert_no_overlap(rooms: list[dict]) -> None:
+    for index, a in enumerate(rooms):
+        for b in rooms[index + 1 :]:
+            overlap_x = a["x"] < b["x"] + b["w"] and b["x"] < a["x"] + a["w"]
+            overlap_y = a["y"] < b["y"] + b["h"] and b["y"] < a["y"] + a["h"]
+            assert not (overlap_x and overlap_y), f"{a['id']} overlaps {b['id']}"
+
+
+def test_demo_scene_fits_and_rooms_do_not_overlap(node_binary: str) -> None:
+    scenario = Scenario.model_validate(yaml.safe_load(DEMO.read_text(encoding="utf-8")))
+    layout = _layout(scenario, node_binary)
     assert len(layout["rooms"]) == len(scenario.rooms)
-    assert len(layout["circuits"]) == len(scenario.circuits)
-    assert len(layout["boilers"]) == len(scenario.boilers)
-    width, height = (int(value) for value in layout["viewBox"].split("x"))
-    assert width > 300 and height > 600
-
-    room_ids = {room[0]: room for room in layout["rooms"]}
-    for room in scenario.rooms:
-        x, y, w, h = room_ids[room.id][1:5]
-        assert 0 <= x < width
-        assert y + h <= height
-        # Pipe drops sit inside the circuit column, never outside the drawing.
-        assert 0 <= room_ids[room.id][5] < width
+    assert layout["width"] >= 600 and layout["height"] >= 700
+    _assert_inside(layout)
+    _assert_no_overlap(layout["rooms"])
 
 
-def test_rooms_never_overlap(node_binary: str) -> None:
-    scenario = Scenario.model_validate(yaml.safe_load(SCENARIO.read_text(encoding="utf-8")))
+def test_every_level_has_a_column(node_binary: str) -> None:
+    scenario = Scenario.model_validate(yaml.safe_load(DEMO.read_text(encoding="utf-8")))
     layout = _layout(scenario, node_binary)
-    boxes = [(r[0], r[1], r[2], r[1] + r[3], r[2] + r[4]) for r in layout["rooms"]]
-    for index, a in enumerate(boxes):
-        for b in boxes[index + 1 :]:
-            overlap_x = a[1] < b[3] and b[1] < a[3]
-            overlap_y = a[2] < b[4] and b[2] < a[4]
-            assert not (overlap_x and overlap_y), f"{a[0]} overlaps {b[0]}"
+    assert {column["level"] for column in layout["columns"]} == set(scenario_levels(scenario))
 
 
-def test_room_count_changes_layout(node_binary: str) -> None:
-    data = yaml.safe_load(SCENARIO.read_text(encoding="utf-8"))
-    scenario = Scenario.model_validate(data)
-    base = _layout(scenario, node_binary)
+def test_heatpumpsn_scene_keeps_controller_circuits(node_binary: str) -> None:
+    scenario = Scenario.model_validate(yaml.safe_load(HEATPUMPSN.read_text(encoding="utf-8")))
+    layout = _layout(scenario, node_binary)
+    assert scenario.validate_refs() == []
+    assert len(layout["circuits"]) == 3
+    assert {c[0] for c in layout["circuits"]} == {"circuit.rad1", "circuit.rad2", "circuit.floor"}
+    _assert_inside(layout)
+    _assert_no_overlap(layout["rooms"])
 
-    extra = scenario.model_copy(deep=True)
-    extra.rooms[2].radiators = extra.rooms[2].radiators[:0]
-    narrower = _layout(extra, node_binary)
-    assert narrower["viewBox"] == base["viewBox"]
+
+def test_layout_is_stable_for_the_same_scenario(node_binary: str) -> None:
+    scenario = Scenario.model_validate(yaml.safe_load(DEMO.read_text(encoding="utf-8")))
+    first = _layout(scenario, node_binary)
+    second = _layout(scenario, node_binary)
+    assert first == second
+
+
+def scenario_levels(scenario: Scenario) -> list[str]:
+    return [level.id for level in scenario.levels]

@@ -1,7 +1,7 @@
 /*
- * Scene schematic styles. Kept in a separate file because a shared <style>
- * block is fragile: an equal-specificity rule elsewhere in the page can
- * override fills and strokes. Every rule below targets .sch-svg.
+ * Scene diagram styles: classic central-heating look.
+ * Red supply, blue return, grey valves, yellow device tags, dashed
+ * thermostat links. Every rule targets .sch-svg so page styles cannot win.
  */
 
 .sch-svg {
@@ -12,207 +12,190 @@
   font-family: inherit;
 }
 
-/* labels */
-.sch-svg .sch-label {
-  fill: #dbe6f0;
-  font-size: 12px;
-  font-weight: 600;
-}
-.sch-svg .sch-sub {
-  fill: #8fa3b8;
-  font-size: 10px;
-}
-.sch-svg .sch-sub.active {
-  fill: #ffb26b;
-}
-.sch-svg .sch-value {
-  fill: #dbe6f0;
-  font-size: 11px;
-}
-.sch-svg .sch-value.hot {
-  fill: #ffb26b;
-}
-.sch-svg .sch-level-title {
-  fill: #6f8499;
-  font-size: 11px;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-}
-
-/* weather and boiler */
-.sch-svg .sch-weather-box {
-  fill: #141c25;
-  stroke: #2b3744;
-  stroke-width: 1;
-}
-.sch-svg .sch-boiler-body {
-  fill: #3b2a1f;
-  stroke: #6b4a33;
-  stroke-width: 1.5;
-}
-.sch-svg .sch-boiler-body.firing {
-  stroke: #ff9d4e;
-  stroke-width: 2.5;
-}
-.sch-svg .sch-boiler-body.fault {
-  stroke: #f87171;
-  stroke-dasharray: 4 3;
-}
-.sch-svg .sch-boiler-body.disabled {
-  opacity: 0.55;
-}
-
-/* pipes */
 .sch-svg .sch-pipe {
   fill: none;
-  stroke: #2b3744;
+  stroke: #4a5a6b;
   stroke-width: 4;
   stroke-linecap: round;
   stroke-linejoin: round;
   transition: stroke 0.6s ease;
 }
-.sch-svg .sch-pipe.sch-bypass {
-  stroke-width: 3;
-  opacity: 0.8;
-}
-.sch-svg .sch-drop {
-  opacity: 0.85;
+
+.sch-svg .sch-pipe.sch-pipe-supply { stroke: #c0392b; }
+.sch-svg .sch-pipe.sch-pipe-return { stroke: #2d6cc0; }
+.sch-svg .sch-pipe.sch-pipe-branch { stroke-width: 3; }
+.sch-svg .sch-pipe.pipe-idle { stroke: #4a5a6b; }
+.sch-svg .sch-pipe.pipe-cold { stroke: #4a7fb5; }
+.sch-svg .sch-pipe.pipe-warm1 { stroke: #b85c38; }
+.sch-svg .sch-pipe.pipe-warm2 { stroke: #d14a2a; }
+.sch-svg .sch-pipe.pipe-hot { stroke: #e8452a; }
+
+.sch-svg .sch-dashed {
+  fill: none;
+  stroke: #7a8b9c;
+  stroke-width: 1.2;
+  stroke-dasharray: 4 3;
 }
 
-/* live pipe temperatures */
-.sch-svg .sch-pipe.pipe-idle { stroke: #2b3744; }
-.sch-svg .sch-pipe.pipe-cold { stroke: #2f5e8f; }
-.sch-svg .sch-pipe.pipe-warm1 { stroke: #4ea1ff; }
-.sch-svg .sch-pipe.pipe-warm2 { stroke: #ff9d4e; }
-.sch-svg .sch-pipe.pipe-hot { stroke: #e4572e; }
-
-/* pump */
-.sch-svg .sch-pump {
-  fill: #1e2731;
-  stroke: #4a5a6b;
-  stroke-width: 1.5;
-}
-.sch-svg .sch-pump.on {
-  fill: #2c6e49;
-  stroke: #4ade80;
-}
-.sch-svg .sch-pump.fault {
-  stroke: #f87171;
-  stroke-dasharray: 3 2;
-}
-.sch-svg .sch-pump-motor-dot {
-  fill: #4a5a6b;
-}
-.sch-svg .sch-pump-motor.on .sch-pump-motor-dot {
-  fill: #4ade80;
-}
-
-/* mixer */
-.sch-svg .sch-mixer {
-  fill: #1e2731;
-  stroke: #4a5a6b;
-  stroke-width: 1.5;
-}
-.sch-svg .sch-mixer.open {
-  fill: #3a5a7a;
-  stroke: #4ea1ff;
-}
-.sch-svg .sch-mixer.fault {
-  stroke: #f87171;
-  stroke-dasharray: 3 2;
-}
-.sch-svg .sch-mixer-knob {
-  fill: #4a5a6b;
-}
-
-/* rooms */
-.sch-svg .sch-room-box {
-  fill: #1a222c;
-  stroke: #2f3b49;
+/* ------------- level strip and tags ------------- */
+.sch-svg .sch-level-box {
+  fill: #fdfbf3;
+  stroke: #9aa7b4;
   stroke-width: 1;
 }
-.sch-svg .sch-room-name {
-  fill: #dbe6f0;
+.sch-svg .sch-level-title {
+  fill: #4b5a68;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+.sch-svg .sch-level-summary {
+  fill: #7a8b9c;
+  font-size: 10px;
+}
+
+.sch-svg .sch-tag {
+  fill: #f4e27a;
+  stroke: #8a7a1f;
+  stroke-width: 1;
+}
+.sch-svg .sch-tag.active { fill: #ffd45c; }
+.sch-svg .sch-tag-label {
+  fill: #2d2410;
+  font-size: 9px;
+  font-weight: 600;
+}
+.sch-svg .sch-tag-value {
+  fill: #4b5a68;
+  font-size: 9px;
+  font-weight: 600;
+}
+.sch-svg .sch-tag-value.cold { fill: #2d6cc0; }
+.sch-svg .sch-tag-value.warm { fill: #b85c38; }
+
+/* ------------- rooms ------------- */
+.sch-svg .sch-room-box {
+  fill: #ffffff;
+  stroke: #9aa7b4;
+  stroke-width: 1;
+}
+.sch-svg .sch-room-title {
+  fill: #2d3a45;
   font-size: 12px;
   font-weight: 600;
 }
 .sch-svg .sch-room-temp {
-  fill: #dbe6f0;
-  font-size: 16px;
-  font-weight: 600;
-}
-.sch-svg .sch-room-temp.cold {
-  fill: #7fb2e5;
-}
-.sch-svg .sch-room-temp.normal {
-  fill: #dbe6f0;
-}
-.sch-svg .sch-room-temp.warm {
-  fill: #ffb26b;
+  fill: #2d3a45;
+  font-size: 12px;
+  font-weight: 700;
 }
 
-/* radiators and valves */
+/* ------------- boilers ------------- */
+.sch-svg .sch-boiler-body {
+  fill: #e9eef3;
+  stroke: #5a6b7a;
+  stroke-width: 1.5;
+}
+.sch-svg .sch-boiler-body.firing { stroke: #d14a2a; stroke-width: 2.5; }
+.sch-svg .sch-boiler-body.fault { stroke: #c0392b; stroke-dasharray: 4 3; }
+.sch-svg .sch-boiler-body.disabled { opacity: 0.6; }
+.sch-svg .sch-boiler-name {
+  fill: #2d3a45;
+  font-size: 12px;
+  font-weight: 700;
+}
+.sch-svg .sch-boiler-state {
+  fill: #6f8499;
+  font-size: 10px;
+  font-weight: 600;
+}
+.sch-svg .sch-boiler-state.hot { fill: #c0392b; }
+.sch-svg .sch-boiler-values {
+  fill: #4b5a68;
+  font-size: 10px;
+}
+
+/* ------------- pump and zone valves ------------- */
+.sch-svg .sch-pump {
+  fill: #e9eef3;
+  stroke: #5a6b7a;
+  stroke-width: 1.5;
+}
+.sch-svg .sch-pump.on { fill: #b9e6c8; stroke: #2f8a52; }
+.sch-svg .sch-pump-cap { fill: #5a6b7a; }
+
+.sch-svg .sch-zone-valve {
+  fill: #cfd8e0;
+  stroke: #4f6070;
+  stroke-width: 1.2;
+}
+.sch-svg .sch-zone-valve.open { fill: #b9e6c8; stroke: #2f8a52; }
+.sch-svg .sch-zone-valve-head { fill: #4f6070; }
+
+/* ------------- radiators and TRVs ------------- */
 .sch-svg .sch-radiator {
-  fill: #23303d;
-  stroke: #3b4a5a;
+  fill: #e2e8ee;
+  stroke: #5a6b7a;
   stroke-width: 1;
 }
 .sch-svg .sch-radiator-fins line {
-  stroke: #3b4a5a;
+  stroke: #8c9aa6;
   stroke-width: 1;
 }
-.sch-svg .sch-valve {
-  fill: #1e2731;
-  stroke: #4a5a6b;
-  stroke-width: 1.5;
+.sch-svg .sch-radiator.hot { fill: #f3c6b8; }
+.sch-svg .sch-trv {
+  fill: #d8d8d8;
+  stroke: #5a6b7a;
+  stroke-width: 1;
 }
-.sch-svg .sch-valve.open {
-  fill: #e4572e;
-  stroke: #ffb26b;
-}
-.sch-svg .sch-valve.fault {
-  stroke: #f87171;
-  stroke-width: 2;
-}
+.sch-svg .sch-trv.open { fill: #f0b429; stroke: #9a6c00; }
+.sch-svg .sch-trv.fault { stroke: #c0392b; stroke-width: 2; }
 
-/* AC and sensors */
-.sch-svg .sch-ac {
-  fill: #1e2f3c;
-  stroke: #3d5a70;
-  stroke-width: 1.5;
-}
-.sch-svg .sch-ac.on {
-  stroke: #4ea1ff;
-}
-.sch-svg .sch-ac.heating {
-  fill: #243d52;
-  stroke: #ff9d4e;
-}
-.sch-svg .sch-ac.fault {
-  stroke: #f87171;
-  stroke-dasharray: 3 2;
-}
-.sch-svg .sch-ac-louver {
-  stroke: #3d5a70;
-  stroke-width: 1;
-}
+/* ------------- sensors and couplings ------------- */
 .sch-svg .sch-sensor {
-  fill: #4ea1ff;
-  stroke: none;
+  fill: #6f9ec6;
 }
-.sch-svg .sch-sensor.fault {
-  fill: #f87171;
-}
-.sch-svg .sch-sensor.offline {
-  fill: #2b3744;
-  stroke: #f87171;
-  stroke-width: 1;
+.sch-svg .sch-sensor.fault { fill: #c0392b; }
+.sch-svg .sch-sensor.offline { fill: #ffffff; stroke: #c0392b; stroke-width: 1; }
+
+.sch-svg .sch-coupling {
+  stroke: #9aa7b4;
+  stroke-width: 1.2;
+  stroke-dasharray: 2 4;
 }
 
-/* couplings */
-.sch-svg .sch-coupling {
-  stroke: #6f8499;
+.sch-svg .sch-weather {
+  fill: #6f8499;
+  font-size: 11px;
+}
+
+/* heat pump outdoor unit */
+.sch-svg .sch-heatpump-body {
+  fill: #e2e8ee;
+  stroke: #5a6b7a;
   stroke-width: 1.5;
-  stroke-dasharray: 5 4;
+}
+.sch-svg .sch-heatpump-grille {
+  stroke: #8c9aa6;
+  stroke-width: 1;
+}
+.sch-svg .sch-heatpump-fan {
+  fill: #f4f7fa;
+  stroke: #5a6b7a;
+  stroke-width: 1.5;
+}
+
+/* TC-01 style thermal cells inside the rooms (optional overlay) */
+.sch-svg .sch-cell {
+  fill: #cfe0ef;
+  opacity: 0.75;
+}
+.sch-svg .sch-cell.active {
+  fill: #f0b429;
   opacity: 0.8;
 }
+.sch-svg .sch-cell.warm {
+  fill: #e2743f;
+  opacity: 0.85;
+}
+.sch-svg .sch-pipe.sch-pipe-riser-idle { stroke: #9aa7b4; }

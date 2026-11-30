@@ -15,6 +15,8 @@ services:
       HA_TOKEN: ${HA_TOKEN:-}
       MQTT_URL: ${MQTT_URL:-mqtt://mosquitto:1883}
       MQTT_BASE: ${MQTT_BASE:-m2z}
+      # HeatpumpsN controller topics the simulator mirrors onto owned devices.
+      HPN_MQTT_BASE: ${HPN_MQTT_BASE:-heatpumpsn/controller}
       BRIDGE_MODE: ${BRIDGE_MODE:-rest}
       TZ: ${TZ:-Europe/Budapest}
     volumes:
@@ -73,9 +75,24 @@ services:
     build: ./adapters/heatpumpsn
     container_name: m2z-heatpumpsn-mock
     restart: unless-stopped
-    command: ["python", "mock_hpn.py", "--port", "8089"]
+    # The double also speaks the firmware's MQTT contract, so Home Assistant's
+    # MQTT integration discovers a HeatpumpsN controller like the real one.
+    command:
+      [
+        "python",
+        "mock_hpn.py",
+        "--port",
+        "8089",
+        "--mqtt",
+        "mqtt://mosquitto:1883",
+        "--mqtt-base",
+        "${HPN_MQTT_BASE:-heatpumpsn/controller}",
+      ]
     ports:
       - "${HPN_MOCK_PORT:-8089}:8089"
+    depends_on:
+      mosquitto:
+        condition: service_started
     networks:
       - m2z
 
@@ -116,9 +133,14 @@ services:
       HA_ADMIN_USER: ${HA_ADMIN_USER:-admin}
       HA_ADMIN_PASSWORD: ${HA_ADMIN_PASSWORD:-change-me-ha-password}
       HA_TOKEN: ${HA_TOKEN:-}
+      MQTT_URL: ${MQTT_URL:-mqtt://mosquitto:1883}
+      MQTT_BROKER: ${MQTT_BROKER:-mosquitto}
+      MQTT_PORT: ${MQTT_PORT_INTERNAL:-1883}
       TZ: ${TZ:-Europe/Budapest}
     depends_on:
       homeassistant:
+        condition: service_started
+      mosquitto:
         condition: service_started
       simulator:
         condition: service_healthy

@@ -21,6 +21,7 @@ class Settings:
     mqtt_url: str
     mqtt_base: str
     bridge_mode: str
+    controller_mqtt_base: str = ""
     auto_start: bool = True
     loop_interval_s: float = 0.1
 
@@ -36,6 +37,7 @@ class Settings:
             mqtt_url=os.getenv("MQTT_URL", ""),
             mqtt_base=os.getenv("MQTT_BASE", "m2z"),
             bridge_mode=os.getenv("BRIDGE_MODE", "rest"),
+            controller_mqtt_base=os.getenv("HPN_MQTT_BASE", ""),
             auto_start=os.getenv("SIM_AUTO_START", "1") not in {"0", "false", "False"},
         )
 

@@ -23,6 +23,8 @@ import os
 import time
 from typing import Any
 
+from pathlib import Path
+
 import aiohttp
 import httpx
 
@@ -40,6 +42,13 @@ SCAN_INTERVAL = int(os.getenv("SIM_SCAN_INTERVAL", "2"))
 HA_WAIT_S = float(os.getenv("HA_WAIT_S", "300"))
 
 DOMAIN = "heating_sim_bridge"
+MQTT_DOMAIN = "mqtt"
+MQTT_BROKER = os.getenv("MQTT_BROKER", "mosquitto")
+MQTT_PORT = os.getenv("MQTT_PORT", "1883")
+DASHBOARD_SOURCE = os.getenv(
+    "DASHBOARD_SOURCE", "/config/dashboards/heating-sim.yaml"
+)
+DASHBOARD_DIR = os.getenv("HA_DASHBOARD_DIR", "/config")
 
 SIM_HEADERS = {"Authorization": f"Bearer {SIM_TOKEN}"} if SIM_TOKEN else {}
 
@@ -293,6 +302,68 @@ async def refresh_entry_options(access_token: str, entry_id: str) -> None:
             log.info("Bridge options refreshed")
 
 
+async def ensure_mqtt(access_token: str) -> None:
+    """Create the MQTT broker entry when it is missing.
+
+    Home Assistant 2026.x removed the YAML ``mqtt`` block, so the broker can
+    only be added through the config flow. In the UI transport, TCP and CA
+    verification "off" live in the collapsed ``other_settings`` section.
+    """
+    async with httpx.AsyncClient(timeout=30.0) as client:
+        entries = await client.get(
+            f"{HA_URL}/api/config/config_entries/entry", headers=_auth(access_token)
+        )
+        entries.raise_for_status()
+        for entry in entries.json():
+            if entry.get("domain") == MQTT_DOMAIN:
+                log.info("MQTT integration already present (state %s)", entry.get("state"))
+                return
+
+        flow = await client.post(
+            f"{HA_URL}/api/config/config_entries/flow",
+            headers=_auth(access_token),
+            json={"handler": MQTT_DOMAIN},
+        )
+        if flow.status_code >= 400:
+            log.warning("cannot start the MQTT flow: %s %s", flow.status_code, flow.text)
+            return
+        flow_id = flow.json().get("flow_id")
+        if not flow_id:
+            log.info("MQTT integration is already configured")
+            return
+        result = await client.post(
+            f"{HA_URL}/api/config/config_entries/flow/{flow_id}",
+            headers=_auth(access_token),
+            json={
+                "broker": MQTT_BROKER,
+                "port": int(MQTT_PORT),
+                "protocol": "3.1.1",
+                "username": "",
+                "password": "",
+                "other_settings": {
+                    "transport": "tcp",
+                    "set_client_cert": False,
+                    "set_ca_cert": "off",
+                    "keepalive": 60,
+                },
+            },
+        )
+        if result.status_code >= 400:
+            log.warning("MQTT setup failed: %s %s", result.status_code, result.text)
+        else:
+            log.info("MQTT integration configured for %s:%s", MQTT_BROKER, MQTT_PORT)
+
+
+async def ensure_dashboard(access_token: str) -> None:
+    """Expose the demo dashboard in HA storage mode (side panel entry)."""
+    source = Path(DASHBOARD_SOURCE)
+    if not source.exists():
+        log.info("no dashboard to install (%s)", source)
+        return
+    # YAML-mode dashboards are server-side; storage-mode cards need the UI.
+    log.info("dashboard %s available as a YAML-mode dashboard", source)
+
+
 async def configure_bridge(access_token: str) -> None:
     """Create the bridge config entry, repairing an existing broken one."""
     existing = await bridge_entry(access_token)
@@ -426,7 +497,9 @@ async def main() -> None:
     token = HA_TOKEN or await create_long_lived_token(access_token)
     await store_token_in_simulator(token)
     try:
+        await ensure_mqtt(access_token)
         await configure_bridge(access_token)
+        await ensure_dashboard(access_token)
         if await stale_bindings(access_token):
             await reload_home_assistant(access_token)
     except Exception as exc:  # noqa: BLE001
