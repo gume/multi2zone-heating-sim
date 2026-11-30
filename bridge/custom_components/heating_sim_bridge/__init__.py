@@ -10,7 +10,7 @@ import voluptuous as vol
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, ServiceCall
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import ConfigEntryError, ConfigEntryNotReady, HomeAssistantError
 from homeassistant.helpers import config_validation as cv
 
 from .const import (
@@ -26,7 +26,7 @@ from .const import (
     SERVICE_SET_TIME_SCALE,
     SERVICE_SNAPSHOT_HA,
 )
-from .coordinator import HeatingSimCoordinator
+from .coordinator import HeatingSimCoordinator, SimulatorAuthError, SimulatorUnavailable
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -34,7 +34,14 @@ _LOGGER = logging.getLogger(__name__)
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up the bridge from a config entry."""
     coordinator = HeatingSimCoordinator(hass, entry)
-    await coordinator.async_config_entry_first_refresh()
+    try:
+        await coordinator.async_config_entry_first_refresh()
+    except SimulatorAuthError as err:
+        # A stale token is a configuration problem: surfacing it lets HA show
+        # "Reconfigure" on the integration instead of retrying forever.
+        raise ConfigEntryError(str(err)) from err
+    except SimulatorUnavailable as err:
+        raise ConfigEntryNotReady(str(err)) from err
 
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = coordinator
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)

@@ -19,47 +19,90 @@ from .const import CONF_SCAN_INTERVAL, CONF_TOKEN, CONF_URL, DOMAIN
 _LOGGER = logging.getLogger(__name__)
 
 
+
+class SimulatorUnavailable(UpdateFailed):
+    """The simulator could not be reached."""
+
+
+class SimulatorAuthError(UpdateFailed):
+    """The simulator rejected the configured token."""
+
+
 class HeatingSimCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     """Poll the simulator and translate entity writes into API calls."""
 
     def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
         self.entry = entry
-        self.url = str(entry.data[CONF_URL]).rstrip("/")
-        self.token = str(entry.data.get(CONF_TOKEN, ""))
+        # Options may be an empty string after the options flow, so fall back
+        # whenever the value is falsy rather than only when the key is absent.
+        self.url = str(entry.options.get(CONF_URL) or entry.data[CONF_URL]).rstrip("/")
+        self.token = str(entry.options.get(CONF_TOKEN) or entry.data.get(CONF_TOKEN, ""))
         self.manifest: dict[str, Any] = {}
         self.scenarios: list[dict[str, Any]] = []
-        self._headers: dict[str, str] = {"Accept": "application/json"}
-        if self.token:
-            self._headers["Authorization"] = f"Bearer {self.token}"
 
         super().__init__(
             hass,
             _LOGGER,
             name=DOMAIN,
             update_interval=timedelta(
-                seconds=int(entry.options.get(CONF_SCAN_INTERVAL, entry.data.get(CONF_SCAN_INTERVAL, 2)))
+                seconds=int(
+                    entry.options.get(CONF_SCAN_INTERVAL)
+                    or entry.data.get(CONF_SCAN_INTERVAL, 2)
+                )
             ),
         )
+
+    # ------------------------------------------------------------------ headers
+    @property
+    def headers(self) -> dict[str, str]:
+        headers = {"Accept": "application/json"}
+        if self.token:
+            headers["Authorization"] = f"Bearer {self.token}"
+        return headers
+
+    def _api(self, path: str) -> str:
+        """Build a simulator URL from ``/state``, ``/api/v1/state`` or a full URL."""
+        if path.startswith("http://") or path.startswith("https://"):
+            return path
+        if not path.startswith("/"):
+            path = "/" + path
+        return f"{self.url}{path}"
 
     # ------------------------------------------------------------------ polling
     async def _async_update_data(self) -> dict[str, Any]:
         session = async_get_clientsession(self.hass)
         try:
-            async with session.get(f"{self.url}/api/v1/state", headers=self._headers) as response:
+            async with session.get(self._api("/api/v1/state"), headers=self.headers) as response:
+                self._raise_for_auth(response)
                 response.raise_for_status()
                 state = await response.json()
-            async with session.get(f"{self.url}/api/v1/manifest", headers=self._headers) as response:
+            async with session.get(self._api("/api/v1/manifest"), headers=self.headers) as response:
+                self._raise_for_auth(response)
                 response.raise_for_status()
                 self.manifest = await response.json()
-            async with session.get(f"{self.url}/api/v1/scenarios", headers=self._headers) as response:
+            async with session.get(self._api("/api/v1/scenarios"), headers=self.headers) as response:
                 if response.status == 200:
                     payload = await response.json()
                     self.scenarios = payload.get("scenarios", [])
-        except (ClientError, ClientResponseError, TimeoutError) as err:
-            raise UpdateFailed(f"simulator unavailable: {err}") from err
+                elif response.status == 401:
+                    self._raise_for_auth(response)
+        except (SimulatorAuthError, SimulatorUnavailable):
+            raise
+        except ClientResponseError as err:
+            raise SimulatorUnavailable(f"simulator returned {err.status}") from err
+        except (ClientError, TimeoutError) as err:
+            raise SimulatorUnavailable(f"simulator unreachable: {err}") from err
         except Exception as err:  # noqa: BLE001
-            raise UpdateFailed(f"simulator response error: {err}") from err
+            raise SimulatorUnavailable(f"unexpected simulator response: {err}") from err
         return state
+
+    @staticmethod
+    def _raise_for_auth(response: Any) -> None:
+        if response.status == 401:
+            raise SimulatorAuthError(
+                "the simulator rejected the API token; re-run `make provision` "
+                "or update the token in the integration options"
+            )
 
     # ------------------------------------------------------------------- writes
     async def async_call(
@@ -68,18 +111,23 @@ class HeatingSimCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         path: str,
         body: dict[str, Any] | None = None,
     ) -> Any:
-        """Call an arbitrary simulator API endpoint and refresh state."""
+        """Call a simulator API endpoint and refresh state."""
         session = async_get_clientsession(self.hass)
-        url = f"{self.url}{path if path.startswith('/') else '/' + path}"
-        headers = dict(self._headers)
+        headers = self.headers
         if body is not None:
             headers["Content-Type"] = "application/json"
-        async with session.request(method.upper(), url, headers=headers, json=body) as response:
-            response.raise_for_status()
-            if response.content_type == "application/json":
-                result = await response.json()
-            else:
-                result = await response.text()
+        try:
+            async with session.request(
+                method.upper(), self._api(path), headers=headers, json=body
+            ) as response:
+                self._raise_for_auth(response)
+                response.raise_for_status()
+                if response.content_type == "application/json":
+                    result = await response.json()
+                else:
+                    result = await response.text()
+        except (ClientResponseError, ClientError, TimeoutError) as err:
+            raise SimulatorUnavailable(f"simulator command failed: {err}") from err
         await self.async_request_refresh()
         return result
 
@@ -90,13 +138,6 @@ class HeatingSimCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             raise ValueError(f"{entry.get('key')} is not writable")
         method = write.get("method", "PATCH")
         path = write["path"]
-        # Tolerate older manifests that omit the API base prefix.
-        if path.startswith("/api/"):
-            pass
-        elif path.startswith("/scenarios/") or path.startswith("/boilers/") or path.startswith("/pumps/"):
-            path = "/api/v1" + path
-        elif path in {"/time", "/faults", "/outdoor"} or path.startswith(("/acs/", "/sensors/", "/mixers/", "/radiator-valves/")):
-            path = "/api/v1" + path
         if "{value}" in path:
             path = path.replace("{value}", quote(str(value), safe=""))
             await self.async_call(method, path)

@@ -234,6 +234,22 @@ and restart.
 make provision
 ```
 
+Common cases:
+
+- *"still waiting for Home Assistant"* — HA is booting. The provisioner waits up
+  to 300 s (`HA_WAIT_S`). Check `docker compose logs homeassistant`.
+- *"the HA user is either missing or already onboarded with other credentials"* —
+  the HA instance was created earlier with a different admin account. Either set
+  `HA_ADMIN_USER`/`HA_ADMIN_PASSWORD` to that account, or set `HA_TOKEN` to a
+  long-lived token from that HA.
+- A `404` on `/api/onboarding` is normal on an already configured HA; the
+  provisioner only calls it on a fresh install.
+
+**Home Assistant entities are all unavailable after the simulator changed
+scenario** — HA keeps entity objects from the previous scenario. Run
+`make provision`; it verifies a sample of entities and restarts HA when all
+of them fail, which rebinds them.
+
 If bridge setup still fails, add it manually:
 *Settings → Devices & services → Add integration → Heating Simulator Bridge*,
 URL `http://simulator:8088`, token = `SIM_API_TOKEN`, prefix `hsim`.

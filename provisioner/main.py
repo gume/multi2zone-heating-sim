@@ -1,21 +1,23 @@
 """Provision Home Assistant for the heating simulator demo.
 
-The provisioner is idempotent:
+The provisioner is idempotent and safe to re-run:
 
-1. wait for Home Assistant,
-2. complete the owner onboarding if needed,
-3. obtain an access token (password grant or a provided HA_TOKEN),
+1. wait for Home Assistant (frontend ready, even right after a restart),
+2. complete onboarding only if Home Assistant is not set up yet,
+3. obtain an access token (onboarding code, login flow, or ``HA_TOKEN``),
 4. create a long-lived token and store it in the simulator,
-5. add the heating_sim_bridge config entry through the WebSocket API.
+5. add or refresh the heating_sim_bridge config entry (URL and token),
+6. probe a few simulator entities; if every probe fails with 400/404, the
+   entity bindings are stale (the simulator restarted with a different
+   scenario) and Home Assistant is restarted to rebind them.
 
-It intentionally does not rewrite HA `.storage` while HA is running. Profile
-restore remains a host operation (`make ha-restore`).
+It intentionally does not rewrite HA ``.storage`` while HA is running. Profile
+restore remains a host operation (``make ha-restore``).
 """
 
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 import os
 import time
@@ -35,33 +37,73 @@ HA_TOKEN = os.getenv("HA_TOKEN", "")
 HA_CLIENT_ID = os.getenv("HA_CLIENT_ID", f"{HA_URL}/")
 ENTITY_PREFIX = os.getenv("SIM_ENTITY_PREFIX", "hsim")
 SCAN_INTERVAL = int(os.getenv("SIM_SCAN_INTERVAL", "2"))
+HA_WAIT_S = float(os.getenv("HA_WAIT_S", "300"))
+
+DOMAIN = "heating_sim_bridge"
 
 SIM_HEADERS = {"Authorization": f"Bearer {SIM_TOKEN}"} if SIM_TOKEN else {}
 
 
-async def wait_for_ha(timeout_s: float = 180.0) -> None:
+def _auth(token: str) -> dict[str, str]:
+    return {"Authorization": f"Bearer {token}"}
+
+
+# --------------------------------------------------------------------- helpers
+
+
+async def wait_for_ha(timeout_s: float = HA_WAIT_S) -> None:
+    """Wait until the Home Assistant frontend answers.
+
+    ``/api/onboarding`` only exists on a fresh install and disappears after
+    onboarding, so the frontend manifest is the readiness signal.
+    """
     deadline = asyncio.get_event_loop().time() + timeout_s
+    attempt = 0
     async with httpx.AsyncClient(timeout=5.0) as client:
         while asyncio.get_event_loop().time() < deadline:
+            attempt += 1
             try:
-                response = await client.get(f"{HA_URL}/api/onboarding")
+                response = await client.get(f"{HA_URL}/manifest.json")
                 if response.status_code == 200:
-                    log.info("Home Assistant is reachable")
+                    log.info("Home Assistant is ready (after %s checks)", attempt)
                     return
-            except Exception:  # noqa: BLE001
-                pass
+            except Exception as err:  # noqa: BLE001
+                if attempt % 10 == 1:
+                    log.warning("Home Assistant is not answering yet: %s", err)
+            if attempt % 10 == 0:
+                log.info("still waiting for Home Assistant...")
             await asyncio.sleep(3)
-    raise RuntimeError("Home Assistant did not become reachable")
+    raise RuntimeError(f"Home Assistant did not become ready within {timeout_s:.0f}s")
 
 
-async def get_onboarding(client: httpx.AsyncClient) -> list[dict[str, Any]]:
+async def onboarding_steps(client: httpx.AsyncClient) -> list[dict[str, Any]] | None:
+    """Return onboarding steps, or ``None`` when Home Assistant is onboarded."""
     response = await client.get(f"{HA_URL}/api/onboarding")
-    response.raise_for_status()
+    if response.status_code in (404, 401):
+        return None
+    if response.status_code != 200:
+        log.warning("onboarding status answered %s; assuming finished", response.status_code)
+        return None
     return response.json()
 
 
+async def _authorization_code(
+    client: httpx.AsyncClient, code: str
+) -> str:
+    response = await client.post(
+        f"{HA_URL}/auth/token",
+        data={
+            "grant_type": "authorization_code",
+            "code": code,
+            "client_id": HA_CLIENT_ID,
+        },
+    )
+    response.raise_for_status()
+    return response.json()["access_token"]
+
+
 async def login(client: httpx.AsyncClient) -> str:
-    """Log in through the HA login flow (password grant is not supported)."""
+    """Log in through the HA login flow (the password grant is not supported)."""
     flow_response = await client.post(
         f"{HA_URL}/auth/login_flow",
         json={
@@ -70,39 +112,34 @@ async def login(client: httpx.AsyncClient) -> str:
             "redirect_uri": HA_CLIENT_ID,
         },
     )
-    flow_response.raise_for_status()
+    if flow_response.status_code != 200:
+        raise RuntimeError(
+            f"cannot open the login flow ({flow_response.status_code}): the HA user is "
+            "either missing or already onboarded with other credentials. "
+            "Set HA_TOKEN or adjust HA_ADMIN_USER/HA_ADMIN_PASSWORD."
+        )
     flow_id = flow_response.json()["flow_id"]
 
     step_response = await client.post(
         f"{HA_URL}/auth/login_flow/{flow_id}",
-        json={
-            "client_id": HA_CLIENT_ID,
-            "username": HA_USER,
-            "password": HA_PASSWORD,
-        },
+        json={"client_id": HA_CLIENT_ID, "username": HA_USER, "password": HA_PASSWORD},
     )
     step_response.raise_for_status()
     step = step_response.json()
     if step.get("type") != "create_entry" or not step.get("result"):
         raise RuntimeError(f"login flow did not complete: {step}")
-
-    token_response = await client.post(
-        f"{HA_URL}/auth/token",
-        data={
-            "grant_type": "authorization_code",
-            "code": step["result"],
-            "client_id": HA_CLIENT_ID,
-        },
-    )
-    token_response.raise_for_status()
-    return token_response.json()["access_token"]
+    return await _authorization_code(client, step["result"])
 
 
-async def onboard(client: httpx.AsyncClient) -> str | None:
-    steps = await get_onboarding(client)
+async def onboard(client: httpx.AsyncClient) -> str:
+    steps = await onboarding_steps(client)
+    if steps is None:
+        log.info("Home Assistant is already onboarded")
+        return await login(client)
+
     pending = {step["step"]: step for step in steps if not step.get("done")}
     if not pending:
-        log.info("Home Assistant is already onboarded")
+        log.info("Home Assistant onboarding is complete")
         return await login(client)
 
     log.info("Onboarding Home Assistant steps: %s", ", ".join(pending))
@@ -119,20 +156,11 @@ async def onboard(client: httpx.AsyncClient) -> str | None:
                 "language": "en",
             },
         )
-        response.raise_for_status()
-        auth_code = response.json()["auth_code"]
-        token_response = await client.post(
-            f"{HA_URL}/auth/token",
-            data={
-                "grant_type": "authorization_code",
-                "code": auth_code,
-                "client_id": HA_CLIENT_ID,
-            },
-        )
-        token_response.raise_for_status()
-        access_token = token_response.json()["access_token"]
+        if response.status_code != 200:
+            raise RuntimeError(f"cannot create the HA owner ({response.status_code}): {response.text}")
+        access_token = await _authorization_code(client, response.json()["auth_code"])
 
-    headers = {"Authorization": f"Bearer {access_token}"} if access_token else {}
+    headers = _auth(access_token) if access_token else {}
     for step in ("core_config", "integration", "analytics"):
         if step not in pending:
             continue
@@ -149,56 +177,145 @@ async def onboard(client: httpx.AsyncClient) -> str | None:
     return access_token or await login(client)
 
 
+async def _ws(access_token: str) -> tuple[aiohttp.ClientWebSocketResponse, aiohttp.ClientSession]:
+    url = HA_URL.replace("https://", "wss://").replace("http://", "ws://") + "/api/websocket"
+    session = aiohttp.ClientSession()
+    try:
+        ws = await session.ws_connect(url, heartbeat=30)
+    except Exception:
+        await session.close()
+        raise
+    await ws.receive_json()
+    await ws.send_json({"type": "auth", "access_token": access_token})
+    auth = await ws.receive_json()
+    if auth.get("type") != "auth_ok":
+        await session.close()
+        raise RuntimeError(f"websocket auth failed: {auth}")
+    return ws, session
+
+
 async def create_long_lived_token(access_token: str) -> str:
     """Create a long-lived token through the HA WebSocket API."""
-    url = HA_URL.replace("https://", "wss://").replace("http://", "ws://") + "/api/websocket"
-    async with aiohttp.ClientSession() as session:
-        async with session.ws_connect(url, heartbeat=30) as ws:
-            await ws.receive_json()
-            await ws.send_json({"type": "auth", "access_token": access_token})
-            auth = await ws.receive_json()
-            if auth.get("type") != "auth_ok":
-                raise RuntimeError(f"websocket auth failed: {auth}")
-            await ws.send_json(
-                {
-                    "id": 1,
-                    "type": "auth/long_lived_access_token",
-                    "client_name": f"multi2zone-testbed-{int(time.time())}",
-                    "lifespan": 3650,
-                }
-            )
-            result = await ws.receive_json()
-            if not result.get("success"):
-                raise RuntimeError(f"long-lived token failed: {result}")
-            return result["result"]
+    ws, session = await _ws(access_token)
+    try:
+        await ws.send_json(
+            {
+                "id": 1,
+                "type": "auth/long_lived_access_token",
+                "client_name": f"multi2zone-testbed-{int(time.time())}",
+                "lifespan": 3650,
+            }
+        )
+        result = await ws.receive_json()
+        if not result.get("success"):
+            raise RuntimeError(f"long-lived token failed: {result}")
+        return result["result"]
+    finally:
+        await session.close()
+
+
+async def call_ws(access_token: str, requests: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Send several commands on one websocket and collect their replies."""
+    ws, session = await _ws(access_token)
+    replies: list[dict[str, Any]] = []
+    try:
+        for request in requests:
+            await ws.send_json(request)
+            replies.append(await ws.receive_json())
+    finally:
+        await session.close()
+    return replies
 
 
 async def store_token_in_simulator(token: str) -> None:
     async with httpx.AsyncClient(timeout=10.0) as client:
         response = await client.post(
-            f"{SIM_URL}/api/v1/ha/token",
-            headers=SIM_HEADERS,
-            json={"token": token},
+            f"{SIM_URL}/api/v1/ha/token", headers=SIM_HEADERS, json={"token": token}
         )
         response.raise_for_status()
     log.info("Stored HA token in the simulator")
 
 
-async def configure_bridge(token: str) -> None:
-    """Create the heating_sim_bridge config entry through the HA REST API."""
-    headers = {"Authorization": f"Bearer {token}"}
+# ------------------------------------------------------------- config entries
+
+
+async def bridge_entry(access_token: str) -> dict[str, Any] | None:
+    async with httpx.AsyncClient(timeout=30.0) as client:
+        response = await client.get(
+            f"{HA_URL}/api/config/config_entries/entry", headers=_auth(access_token)
+        )
+        response.raise_for_status()
+        for entry in response.json():
+            if entry.get("domain") == DOMAIN:
+                return entry
+    return None
+
+
+async def reload_entry(access_token: str, entry_id: str) -> None:
+    async with httpx.AsyncClient(timeout=120.0) as client:
+        response = await client.post(
+            f"{HA_URL}/api/config/config_entries/entry/{entry_id}/reload",
+            headers=_auth(access_token),
+        )
+        if response.status_code >= 400:
+            log.warning("reload of %s failed: %s %s", entry_id, response.status_code, response.text)
+        else:
+            log.info("Reloaded the %s integration", DOMAIN)
+
+
+async def refresh_entry_options(access_token: str, entry_id: str) -> None:
+    """Update the token/interval in place through the options flow."""
+    async with httpx.AsyncClient(timeout=30.0) as client:
+        response = await client.post(
+            f"{HA_URL}/api/config/config_entries/options/flow",
+            headers=_auth(access_token),
+            json={"handler": entry_id},
+        )
+        if response.status_code >= 400:
+            log.warning("cannot open bridge options: %s %s", response.status_code, response.text)
+            return
+        flow = response.json()
+        if flow.get("type") == "abort":
+            log.info("bridge options are already current")
+            return
+        flow_id = flow.get("flow_id")
+        if not flow_id:
+            log.info("bridge options are already current")
+            return
+        result = await client.post(
+            f"{HA_URL}/api/config/config_entries/options/flow/{flow_id}",
+            headers=_auth(access_token),
+            json={"token": SIM_TOKEN, "scan_interval": SCAN_INTERVAL},
+        )
+        if result.status_code >= 400:
+            log.warning("bridge options update failed: %s %s", result.status_code, result.text)
+        else:
+            log.info("Bridge options refreshed")
+
+
+async def configure_bridge(access_token: str) -> None:
+    """Create the bridge config entry, repairing an existing broken one."""
+    existing = await bridge_entry(access_token)
+    if existing:
+        log.info("Bridge entry already exists (state %s)", existing.get("state"))
+        if existing.get("state") in {"setup_error", "setup_retry", "migration_error"}:
+            log.warning("bridge is in %s; refreshing options and reloading", existing.get("state"))
+            await refresh_entry_options(access_token, existing["entry_id"])
+            await reload_entry(access_token, existing["entry_id"])
+        return
+
     async with httpx.AsyncClient(timeout=30.0) as client:
         response = await client.post(
             f"{HA_URL}/api/config/config_entries/flow",
-            headers=headers,
-            json={"handler": "heating_sim_bridge"},
+            headers=_auth(access_token),
+            json={"handler": DOMAIN},
         )
         if response.status_code >= 400:
             log.warning("cannot start bridge flow: %s %s", response.status_code, response.text)
             return
         flow = response.json()
         if flow.get("type") == "create_entry":
-            log.info("bridge entry already created")
+            log.info("bridge entry created")
             return
         flow_id = flow.get("flow_id")
         if not flow_id:
@@ -207,7 +324,7 @@ async def configure_bridge(token: str) -> None:
 
         result = await client.post(
             f"{HA_URL}/api/config/config_entries/flow/{flow_id}",
-            headers=headers,
+            headers=_auth(access_token),
             json={
                 "url": SIM_URL,
                 "token": SIM_TOKEN,
@@ -221,26 +338,111 @@ async def configure_bridge(token: str) -> None:
             log.warning("bridge configuration failed: %s %s", result.status_code, result.text)
 
 
+# ---------------------------------------------------------------- stale check
+
+
+def _probe_targets(states: list[dict[str, Any]]) -> list[str]:
+    """Prefer read-only entities for probing (sensors cannot change anything)."""
+    readable = [
+        s["entity_id"]
+        for s in states
+        if s["entity_id"].split(".")[0] in {"sensor", "binary_sensor"}
+    ]
+    return (readable or [s["entity_id"] for s in states])[:20]
+
+
+async def stale_bindings(access_token: str) -> bool:
+    """True when simulator entities exist but every probe fails with 400/404.
+
+    This happens after the simulator restarts with a scenario that no longer
+    contains the entities Home Assistant registered. Reloading the integration
+    alone does not always clear the stale objects, so the caller restarts HA.
+    """
+    states = (await call_ws(access_token, [{"id": 1, "type": "get_states"}]))[0]
+    if not states.get("success"):
+        raise RuntimeError(f"get_states failed: {states}")
+    sim_states = [s for s in states["result"] if f".{ENTITY_PREFIX}_" in s.get("entity_id", "")]
+    if not sim_states:
+        log.info("no simulator entities in Home Assistant yet; nothing to verify")
+        return False
+
+    probe = _probe_targets(sim_states)
+    requests = []
+    for index, entity_id in enumerate(probe, start=2):
+        requests.append(
+            {
+                "id": index,
+                "type": "call_service",
+                "domain": "homeassistant",
+                "service": "update_entity",
+                "service_data": {"entity_id": entity_id},
+            }
+        )
+    replies = await call_ws(access_token, requests)
+    # A structurally broken entity answers with the same ActionFailed error
+    # for every call ("Failed to perform the action ..."), while a healthy
+    # entity may occasionally fail with a different, transient error.
+    failures = [
+        r
+        for r in replies
+        if not r.get("success")
+        and "failed to perform the action" in str(r.get("error", {}).get("message", "")).lower()
+    ]
+    if not failures:
+        log.info("%s simulator entities answered normally", len(probe))
+        return False
+    log.warning(
+        "%s of %s probed entities failed: %s",
+        len(failures),
+        len(probe),
+        [r.get("error", {}).get("message") for r in failures][:3],
+    )
+    return len(failures) == len(probe)
+
+
+async def reload_home_assistant(access_token: str) -> None:
+    async with httpx.AsyncClient(timeout=30.0) as client:
+        response = await client.post(
+            f"{HA_URL}/api/services/homeassistant/restart",
+            headers=_auth(access_token),
+            json={},
+        )
+        if response.status_code >= 400:
+            log.warning("restart request failed: %s %s", response.status_code, response.text)
+        else:
+            log.info(
+                "Home Assistant restart requested to rebind simulator entities; "
+                "it returns in a minute or two"
+            )
+
+
+# ------------------------------------------------------------------------ main
+
+
 async def main() -> None:
     await wait_for_ha()
     async with httpx.AsyncClient(timeout=30.0) as client:
         access_token = HA_TOKEN or await onboard(client)
-        if not HA_TOKEN:
-            token = await create_long_lived_token(access_token)
-            await store_token_in_simulator(token)
-        else:
-            await store_token_in_simulator(HA_TOKEN)
-            token = HA_TOKEN
+    token = HA_TOKEN or await create_long_lived_token(access_token)
+    await store_token_in_simulator(token)
     try:
-        await configure_bridge(token)
+        await configure_bridge(access_token)
+        if await stale_bindings(access_token):
+            await reload_home_assistant(access_token)
     except Exception as exc:  # noqa: BLE001
         log.warning("automatic bridge configuration failed: %s", exc)
-        log.warning("Add the integration manually: Settings > Devices & services > Add integration > Heating Simulator Bridge")
+        log.warning(
+            "Add it manually: Settings > Devices & services > Add integration > "
+            "Heating Simulator Bridge"
+        )
     log.info("provisioning finished")
 
 
 if __name__ == "__main__":
-    logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"), format="%(asctime)s %(levelname)s %(name)s %(message)s")
+    logging.basicConfig(
+        level=os.getenv("LOG_LEVEL", "INFO"),
+        format="%(asctime)s %(levelname)s %(name)s %(message)s",
+    )
     try:
         asyncio.run(main())
     except Exception as exc:  # noqa: BLE001

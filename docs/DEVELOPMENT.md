@@ -170,3 +170,29 @@ scenarios and source files are kept.
 ## Adding a device or sensor
 
 See [EXTENDING.md](EXTENDING.md).
+
+## Provisioner behaviour
+
+`provisioner/main.py` is safe to re-run at any time:
+
+1. Waits for the HA frontend (`/manifest.json`), not the onboarding API, which
+   does not exist on a configured instance.
+2. Onboards only a fresh instance; on a configured one it logs in with the
+   configured admin account.
+3. Creates a long-lived token through the WebSocket API and stores it in the
+   simulator (`POST /api/v1/ha/token`).
+4. Creates the bridge config entry, or refreshes the options and reloads it if
+   the entry is in `setup_error` / `setup_retry`.
+5. Calls `homeassistant.update_entity` on up to 20 simulator sensors. If every
+   call fails, the entities are stale (the simulator restarted with another
+   scenario) and HA is restarted to rebind them.
+
+The same health check is available to the integration itself:
+
+```python
+from .health import async_check_simulator
+ok, version, reason = await async_check_simulator(hass, url, token)
+```
+
+`reason` is `unreachable`, `unauthorized` or `http_<status>`, which lets the
+config flow show "invalid token" instead of a generic connection error.
